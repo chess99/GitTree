@@ -86,6 +86,7 @@ interface WorkspaceState {
 
   // Projects
   projects: Project[];
+  removingProjectIds: Set<string>;
   sparklines: Record<string, number[]>;
   worktreesMap: Record<string, WorktreeInfo[]>;
   loading: boolean;
@@ -210,6 +211,32 @@ function applyThemeMode(mode: 'light' | 'dark' | 'system') {
 const initialView = readDashboardView();
 const HOME_TAB: WorkspaceTab = { id: 'home', title: 'Projects', type: 'home' };
 let workspaceSessionHydrated = false;
+let removalRevision = 0;
+
+// Refresh results can arrive after the list has changed. Only an explicit
+// list load can add cards, and a pending removal keeps its last known status.
+function mergeProjectStatuses(state: WorkspaceState, updates: Project[]): Project[] {
+  const byId = new Map(updates.map((p) => [p.id, p]));
+  return state.projects.map((project) => {
+    const update = byId.get(project.id);
+    if (
+      !update ||
+      state.removingProjectIds.has(project.id) ||
+      project.localPath !== update.localPath ||
+      project.createdAt !== update.createdAt
+    ) {
+      return project;
+    }
+    const { remoteUrl, remoteHost, lastActivity, projectStatus, gitStatus } = update;
+    return { ...project, remoteUrl, remoteHost, lastActivity, projectStatus, gitStatus };
+  });
+}
+
+// A drag can finish or be cancelled while a slow removal is in progress.
+function applyProjectOrder(current: Project[], order: Project[]): Project[] {
+  const ranks = new Map(order.map((project, index) => [project.id, index]));
+  return [...current].sort((a, b) => (ranks.get(a.id) ?? order.length) - (ranks.get(b.id) ?? order.length));
+}
 
 function normalizeTabOrder(tabs: WorkspaceTab[]): WorkspaceTab[] {
   const home = tabs.filter((tab) => tab.type === 'home');
@@ -417,6 +444,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setDashboardView: (dashboardView) => set({ dashboardView }),
 
   projects: [],
+  removingProjectIds: new Set<string>(),
   sparklines: {},
   worktreesMap: {},
   loading: false,
@@ -426,7 +454,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   loadProjects: async () => {
     set({ loading: true });
     try {
+      const revision = removalRevision;
       const list = await tauriApi.listProjects();
+      if (revision !== removalRevision) return get().loadProjects();
       if (!workspaceSessionHydrated) {
         const restored = tabsFromSession(reconcileRepoTabs(readWorkspaceSession(), list));
         workspaceSessionHydrated = true;
@@ -462,7 +492,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ isRefreshingAll: true });
     try {
       const updated = await tauriApi.refreshAllProjects();
-      set({ projects: updated, isRefreshingAll: false });
+      set((state) => ({ projects: mergeProjectStatuses(state, updated), isRefreshingAll: false }));
       void get().loadSparklines();
       void get().loadWorktrees();
       if (!silent) {
@@ -481,23 +511,24 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ isAutoFetching: true });
     try {
       const updated = await tauriApi.autoFetchProjects();
-      set({ projects: updated, isAutoFetching: false });
+      set((state) => ({ projects: mergeProjectStatuses(state, updated), isAutoFetching: false }));
     } catch {
       set({ isAutoFetching: false });
     }
   },
 
   refreshSingleProject: async (projectId: string, silent = false) => {
+    const isActive = () => !get().removingProjectIds.has(projectId) && get().projects.some((p) => p.id === projectId);
+    if (!isActive()) return;
     try {
       const updated = await tauriApi.refreshProjectStatus(projectId);
-      set((state) => ({
-        projects: state.projects.map((p) => (p.id === projectId ? updated : p)),
-      }));
+      if (!isActive()) return;
+      set((state) => ({ projects: mergeProjectStatuses(state, [updated]) }));
       if (!silent) {
         toast.success(i18n.t('dashboard:toast.statusUpdated'));
       }
     } catch (e: unknown) {
-      if (!silent) {
+      if (!silent && isActive()) {
         toast.error(i18n.t('dashboard:toast.statusFailed', { error: String(e) }));
       }
     }
@@ -591,9 +622,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     try {
       const saved = await tauriApi.reorderProjects(projects.map((p) => p.id));
-      set({ projects: saved });
+      set((state) => ({ projects: applyProjectOrder(state.projects, saved) }));
     } catch (e: unknown) {
-      set({ projects: dragRollback.projects, sortBy: dragRollback.sortBy });
+      set({ projects: applyProjectOrder(get().projects, dragRollback.projects), sortBy: dragRollback.sortBy });
       toast.error(i18n.t('dashboard:toast.reorderFailed', { error: String(e) }));
     }
   },
@@ -602,7 +633,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const { dragRollback } = get();
     if (dragRollback) {
       set({
-        projects: dragRollback.projects,
+        projects: applyProjectOrder(get().projects, dragRollback.projects),
         sortBy: dragRollback.sortBy,
         draggingProjectId: null,
         dragCursor: null,
@@ -630,9 +661,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     try {
       const saved = await tauriApi.reorderProjects(baseList.map((p) => p.id));
-      set({ projects: saved });
+      set((state) => ({ projects: applyProjectOrder(state.projects, saved) }));
     } catch (e: unknown) {
-      set({ projects: prevProjects, sortBy: prevSortBy });
+      set({ projects: applyProjectOrder(get().projects, prevProjects), sortBy: prevSortBy });
       toast.error(i18n.t('dashboard:toast.reorderFailed', { error: String(e) }));
     }
   },
@@ -704,8 +735,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   deleteProject: async (projectId: string, deleteLocalFiles = false) => {
+    if (get().removingProjectIds.has(projectId)) return;
+    set((state) => ({ removingProjectIds: new Set(state.removingProjectIds).add(projectId) }));
     try {
       await tauriApi.deleteProject(projectId, deleteLocalFiles);
+      removalRevision += 1;
       set((state) => {
         const nextSelected = new Set(state.selectedProjectIds);
         nextSelected.delete(projectId);
@@ -726,6 +760,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       );
     } catch (e: unknown) {
       toast.error(i18n.t('dashboard:toast.removeFailed', { error: String(e) }));
+    } finally {
+      set((state) => {
+        const removingProjectIds = new Set(state.removingProjectIds);
+        removingProjectIds.delete(projectId);
+        return { removingProjectIds };
+      });
     }
   },
 

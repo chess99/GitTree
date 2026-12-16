@@ -142,13 +142,8 @@ fn fnv1a_hash(bytes: &[u8]) -> u64 {
 
 #[tauri::command]
 pub async fn list_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
-    let projects = state.store.load_projects();
-    let paths: Vec<PathBuf> = projects
-        .iter()
-        .map(|p| PathBuf::from(&p.local_path))
-        .collect();
-    state.watcher.sync_paths(paths);
-    Ok(projects)
+    state.watcher.sync_projects(&state.store);
+    Ok(state.store.load_projects())
 }
 
 #[tauri::command]
@@ -157,13 +152,7 @@ pub async fn upsert_project(state: State<'_, AppState>, project: Project) -> Res
         .store
         .upsert_project(project)
         .map_err(|e| e.to_string())?;
-    let paths: Vec<PathBuf> = state
-        .store
-        .load_projects()
-        .into_iter()
-        .map(|p| PathBuf::from(&p.local_path))
-        .collect();
-    state.watcher.sync_paths(paths);
+    state.watcher.sync_projects(&state.store);
     Ok(())
 }
 
@@ -173,9 +162,32 @@ pub async fn delete_project(
     project_id: String,
     delete_local_files: Option<bool>,
 ) -> Result<(), String> {
-    let delete_files = delete_local_files.unwrap_or(false);
+    let store = state.store.clone();
+    let watcher = state.watcher.clone();
+    tokio::task::spawn_blocking(move || {
+        let removal = store
+            .begin_removal(&project_id)
+            .map_err(|e| e.to_string())?;
+        // Stop watching before touching the checkout. Other repositories remain live.
+        watcher.sync_projects(&store);
+        let result = remove_project(&store, &project_id, delete_local_files.unwrap_or(false));
+        drop(removal);
+        if result.is_err() {
+            watcher.sync_projects(&store);
+        }
+        result
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn remove_project(
+    store: &ProjectStore,
+    project_id: &str,
+    delete_files: bool,
+) -> Result<(), String> {
     if delete_files {
-        let projects = state.store.load_projects();
+        let projects = store.load_projects();
         let project = projects
             .iter()
             .find(|p| p.id == project_id)
@@ -186,24 +198,11 @@ pub async fn delete_project(
             .filter(|p| p.id != project_id)
             .map(|p| PathBuf::from(&p.local_path))
             .collect();
-        if local_path.exists() {
-            tokio::task::spawn_blocking(move || delete_local_repository(&local_path, &others))
-                .await
-                .map_err(|e| e.to_string())??;
+        if local_path.try_exists().map_err(|e| e.to_string())? {
+            delete_local_repository(&local_path, &others)?;
         }
     }
-    state
-        .store
-        .delete_project(&project_id)
-        .map_err(|e| e.to_string())?;
-    let paths: Vec<PathBuf> = state
-        .store
-        .load_projects()
-        .into_iter()
-        .map(|p| PathBuf::from(&p.local_path))
-        .collect();
-    state.watcher.sync_paths(paths);
-    Ok(())
+    store.delete_project(project_id).map_err(|e| e.to_string())
 }
 
 /// Delete a checkout only when it is a Git worktree or repository, and not a
@@ -372,13 +371,7 @@ pub async fn import_sourcetree_projects(
         .merge_imported_projects(refreshed.clone())
         .map_err(|e| e.to_string())?;
 
-    let paths: Vec<PathBuf> = state
-        .store
-        .load_projects()
-        .into_iter()
-        .map(|p| PathBuf::from(&p.local_path))
-        .collect();
-    state.watcher.sync_paths(paths);
+    state.watcher.sync_projects(&state.store);
     Ok(refreshed)
 }
 
@@ -446,13 +439,7 @@ pub async fn git_clone(
         .store
         .upsert_project(updated.clone())
         .map_err(|e| e.to_string())?;
-    let paths: Vec<PathBuf> = state
-        .store
-        .load_projects()
-        .into_iter()
-        .map(|p| PathBuf::from(&p.local_path))
-        .collect();
-    state.watcher.sync_paths(paths);
+    state.watcher.sync_projects(&state.store);
     Ok(updated)
 }
 
@@ -461,7 +448,7 @@ pub async fn refresh_project_status(
     state: State<'_, AppState>,
     project_id: String,
 ) -> Result<Project, String> {
-    let projects = state.store.load_projects();
+    let projects = state.store.active_projects();
     let p = projects
         .into_iter()
         .find(|x| x.id == project_id)
@@ -470,51 +457,37 @@ pub async fn refresh_project_status(
     let updated = state.git_pool.refresh_project(p).await;
     state
         .store
-        .upsert_project(updated.clone())
-        .map_err(|e| e.to_string())?;
-    Ok(updated)
+        .merge_statuses(vec![updated])
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|p| p.id == project_id)
+        .ok_or_else(|| format!("Project not found: {project_id}"))
 }
 
 #[tauri::command]
 pub async fn refresh_all_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
-    let projects = state.store.load_projects();
+    let projects = state.store.active_projects();
     let updated = state.git_pool.refresh_batch(projects).await;
     state
         .store
-        .save_projects(&updated)
-        .map_err(|e| e.to_string())?;
-    Ok(updated)
+        .merge_statuses(updated)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn auto_fetch_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
     let settings = state.store.load_settings();
     let timeout = Duration::from_secs(settings.git_command_timeout_secs);
-    let projects = state.store.load_projects();
+    let projects = state.store.active_projects();
     let fetched = state
         .git_pool
         .auto_fetch_batch(projects, settings.fetch_prune, timeout)
         .await;
 
-    // Merge fetched git fields back into the latest stored list to preserve concurrent UI edits
-    // (such as favorites, archives, or labels modified while background fetch was running).
-    let by_id: std::collections::HashMap<String, Project> =
-        fetched.into_iter().map(|p| (p.id.clone(), p)).collect();
-    let mut latest = state.store.load_projects();
-    for p in &mut latest {
-        if let Some(updated) = by_id.get(&p.id) {
-            p.remote_url = updated.remote_url.clone();
-            p.remote_host = updated.remote_host.clone();
-            p.last_activity = updated.last_activity.clone();
-            p.project_status = updated.project_status.clone();
-            p.git_status = updated.git_status.clone();
-        }
-    }
     state
         .store
-        .save_projects(&latest)
-        .map_err(|e| e.to_string())?;
-    Ok(latest)
+        .merge_statuses(fetched)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -543,7 +516,7 @@ pub async fn get_project_sparklines(
     state: State<'_, AppState>,
     days: Option<usize>,
 ) -> Result<HashMap<String, Vec<usize>>, String> {
-    let projects = state.store.load_projects();
+    let projects = state.store.active_projects();
     Ok(state
         .git_pool
         .collect_workspace_sparklines(projects, days.unwrap_or(14))
@@ -554,7 +527,7 @@ pub async fn get_project_sparklines(
 pub async fn get_project_worktrees(
     state: State<'_, AppState>,
 ) -> Result<HashMap<String, Vec<WorktreeInfo>>, String> {
-    let projects = state.store.load_projects();
+    let projects = state.store.active_projects();
     Ok(state.git_pool.collect_workspace_worktrees(projects).await)
 }
 
@@ -1838,13 +1811,7 @@ pub async fn import_workspace_bundle(
         .import_backup_bytes(&bytes)
         .map_err(|e| e.to_string())?;
 
-    let paths: Vec<PathBuf> = state
-        .store
-        .load_projects()
-        .into_iter()
-        .map(|p| PathBuf::from(&p.local_path))
-        .collect();
-    state.watcher.sync_paths(paths);
+    state.watcher.sync_projects(&state.store);
 
     Ok(Some(result))
 }
@@ -2512,6 +2479,66 @@ mod tests {
         assert!(external_http_url("https://example.com/\"&calc").is_err());
         assert!(external_http_url("https://example.com/%COMSPEC%").is_err());
         assert!(external_http_url("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn refresh_during_and_after_removal_cannot_restore_a_checkout() {
+        let root = tempdir().expect("tempdir");
+        let store = ProjectStore::new(root.path().join("data"));
+        let checkout = root.path().join("checkout");
+        git2::Repository::init(&checkout).expect("git init");
+        let project = Project {
+            id: "repo".into(),
+            name: "checkout".into(),
+            local_path: checkout.to_string_lossy().into_owned(),
+            remote_url: None,
+            remote_host: RemoteHost::Local,
+            project_status: ProjectStatus::Ready,
+            git_status: None,
+            created_at: "2026-01-01".into(),
+            last_synced: None,
+            last_activity: None,
+            favorite: false,
+            archived: false,
+            labels: vec![],
+            trusted: false,
+            description: None,
+        };
+        let mut other = project.clone();
+        other.id = "other".into();
+        other.local_path = root.path().join("other").to_string_lossy().into_owned();
+        store
+            .save_projects(&[project.clone(), other.clone()])
+            .unwrap();
+        let mut stale = project.clone();
+        stale.project_status = ProjectStatus::Error;
+        other.project_status = ProjectStatus::Dirty;
+        store.toggle_favorite("other").unwrap();
+
+        let removal = store.begin_removal("repo").unwrap();
+        assert!(store.begin_removal("repo").is_err());
+        assert_eq!(store.active_projects().len(), 1);
+        let merged = store.merge_statuses(vec![stale.clone(), other]).unwrap();
+        assert_eq!(merged[0].project_status, ProjectStatus::Ready);
+        assert_eq!(merged[1].project_status, ProjectStatus::Dirty);
+        assert!(merged[1].favorite);
+
+        remove_project(&store, "repo", false).expect("remove from list");
+        drop(removal);
+        assert!(checkout.join(".git").is_dir());
+        store.merge_statuses(vec![stale.clone()]).unwrap();
+        let remaining = store.load_projects();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "other");
+
+        let mut added_again = project;
+        added_again.created_at = "2026-01-02".into();
+        store.upsert_project(added_again.clone()).unwrap();
+        store.merge_statuses(vec![stale]).unwrap();
+        assert_eq!(store.load_projects()[1], added_again);
+        remove_project(&store, "repo", true).expect("delete checkout");
+        assert!(!checkout.exists());
+        assert_eq!(store.load_projects(), remaining);
     }
 
     #[test]

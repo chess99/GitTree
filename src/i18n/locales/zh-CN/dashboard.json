@@ -99,6 +99,7 @@
     "refreshTooltip": "刷新当前仓库状态",
     "moreActionsTooltip": "更多操作",
     "removeTooltip": "从列表移除",
+    "removing": "正在移除项目…",
     "confirmRemove": "确定从 GitTree 列表中移除仓库“{{name}}”吗？",
     "deleteLocalFiles": "同时删除本地 Git 仓库",
     "deleteLocalFilesHint": "永久删除 {{path}}，此操作无法恢复。",

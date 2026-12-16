@@ -99,6 +99,7 @@
     "refreshTooltip": "Refresh repo status",
     "moreActionsTooltip": "More actions",
     "removeTooltip": "Remove from project list",
+    "removing": "Removing project…",
     "confirmRemove": "Remove repository \"{{name}}\" from the GitTree list?",
     "deleteLocalFiles": "Also delete the local Git repository",
     "deleteLocalFilesHint": "Permanently deletes {{path}}. Leave this unchecked to keep the files.",
