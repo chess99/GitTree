@@ -92,6 +92,7 @@
     "dragSourceBadge": "Dragging card...",
     "dragDropHereBadge": "Drop here to move",
     "repoErrorTooltip": "Error checking repository",
+    "notARepo": "Not a Git repository",
     "untrusted": "Untrusted",
     "openRemoteTooltip": "Open repository in browser",
     "favoriteTooltip": "Favorite",
@@ -100,6 +101,7 @@
     "moreActionsTooltip": "More actions",
     "removeTooltip": "Remove from project list",
     "confirmRemove": "Remove repository \"{{name}}\" from the GitTree list?",
+    "confirmRemoveOnly": "Remove “{{name}}” from the project list? Local files will be kept.",
     "deleteLocalFiles": "Also delete the local Git repository",
     "deleteLocalFilesHint": "Permanently deletes {{path}}. Leave this unchecked to keep the files.",
     "menu": {
@@ -375,7 +377,7 @@
       "not_configured": {
         "title": "Not Configured / Not a Git Repo",
         "color": "Gray",
-        "description": "Path is not initialized as a valid Git repository or lacks Git status"
+        "description": "The folder exists but is not the root of a Git repository"
       }
     }
   },

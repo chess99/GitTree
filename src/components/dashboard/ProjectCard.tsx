@@ -6,7 +6,7 @@ import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { confirmDialogChoice } from '../../stores/useConfirmStore';
 import { Tooltip } from '../common/Tooltip';
 import { labelCatalog, labelColorClass } from '../../lib/labels';
-import { resolveProjectStatusStyle } from '../../lib/projectStatus';
+import { canUseGit, resolveProjectStatusStyle } from '../../lib/projectStatus';
 import { formatRelativeTime } from '../../lib/format';
 import { resolveProjectRemote } from '../../lib/gitRemote';
 import { tauriApi } from '../../lib/tauri';
@@ -134,7 +134,8 @@ export const ProjectCard = React.memo(function ProjectCard({
 
   const isFavorite = project.favorite;
   const isError = project.projectStatus === 'error';
-  const git = project.gitStatus;
+  const gitAvailable = canUseGit(project);
+  const git = gitAvailable ? project.gitStatus : null;
 
   const currentBranch = git?.currentBranch || (git?.isRepo ? 'HEAD' : t('common:status.notConnected'));
   const ahead = git?.unpushedCommits ?? 0;
@@ -177,14 +178,18 @@ export const ProjectCard = React.memo(function ProjectCard({
     e.stopPropagation();
     const result = await confirmDialogChoice({
       title: t('dashboard:card.removeTooltip'),
-      message: t('dashboard:card.confirmRemove', { name: project.name }),
+      message: t(gitAvailable ? 'dashboard:card.confirmRemove' : 'dashboard:card.confirmRemoveOnly', {
+        name: project.name,
+      }),
       confirmText: t('common:actions.remove'),
       danger: true,
-      checkboxLabel: t('dashboard:card.deleteLocalFiles'),
-      checkboxHint: t('dashboard:card.deleteLocalFilesHint', { path: project.localPath }),
+      checkboxLabel: gitAvailable ? t('dashboard:card.deleteLocalFiles') : undefined,
+      checkboxHint: gitAvailable
+        ? t('dashboard:card.deleteLocalFilesHint', { path: project.localPath })
+        : undefined,
     });
     if (result.confirmed) {
-      await deleteProject(project.id, result.checked);
+      await deleteProject(project.id, gitAvailable && result.checked);
     }
   };
 
@@ -506,12 +511,12 @@ export const ProjectCard = React.memo(function ProjectCard({
       data-last-card={!isFloatingClone && isLastCard ? 'true' : undefined}
       onPointerDown={handleCardPointerDown}
       onDoubleClick={() => {
-        if (isFloatingClone || suppressClickRef.current) return;
+        if (!gitAvailable || isFloatingClone || suppressClickRef.current) return;
         dragCleanupRef.current?.();
         openRepoTab(project);
       }}
       className={`relative bg-white dark:bg-gray-900 rounded-xl border p-3.5 shadow-2xs hover:shadow-sm transition-[box-shadow,border-color,background-color,opacity] duration-150 select-none ${
-        isFloatingClone ? 'cursor-grabbing' : 'cursor-pointer'
+        isFloatingClone ? 'cursor-grabbing' : gitAvailable ? 'cursor-pointer' : 'cursor-default'
       } flex flex-col justify-between gap-2.5 ${borderHighlight} ${project.archived ? 'opacity-65' : ''}`}
     >
 
@@ -520,6 +525,7 @@ export const ProjectCard = React.memo(function ProjectCard({
         <div className="flex items-start gap-2 min-w-0">
           <input
             type="checkbox"
+            disabled={!gitAvailable}
             checked={isSelected}
             onChange={() => toggleSelectProject(project.id)}
             onClick={(e) => e.stopPropagation()}
@@ -540,7 +546,7 @@ export const ProjectCard = React.memo(function ProjectCard({
                   {t('common:status.archived')}
                 </span>
               )}
-              {!project.trusted && (
+              {gitAvailable && !project.trusted && (
                 <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 font-semibold">
                   {t('dashboard:card.untrusted')}
                 </span>
@@ -548,7 +554,9 @@ export const ProjectCard = React.memo(function ProjectCard({
             </h3>
 
             <div className="text-[11px] text-gray-500 dark:text-gray-400 truncate flex items-center gap-1 mt-0.5">
-              {project.remoteUrl ? (
+              {!gitAvailable ? (
+                <span>{t(isError ? 'dashboard:card.repoErrorTooltip' : 'dashboard:card.notARepo')}</span>
+              ) : project.remoteUrl ? (
                 <button
                   type="button"
                   onClick={handleOpenRemote}
@@ -623,6 +631,7 @@ export const ProjectCard = React.memo(function ProjectCard({
             >
               <button
                 type="button"
+                hidden={!gitAvailable}
                 onClick={() => {
                   setMenuOpen(false);
                   openRepoTab(project);
@@ -634,6 +643,7 @@ export const ProjectCard = React.memo(function ProjectCard({
               </button>
               <button
                 type="button"
+                hidden={!gitAvailable}
                 onClick={() => {
                   setMenuOpen(false);
                   void tauriApi.openInEditor(project.localPath).catch((err) => {
@@ -757,7 +767,7 @@ export const ProjectCard = React.memo(function ProjectCard({
       {git?.hasSubmodules && <ProjectSubmoduleRows repoPath={project.localPath} />}
 
       {/* Detail Density Extra Metadata */}
-      {density === 'detail' && (
+      {gitAvailable && density === 'detail' && (
         <div
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
@@ -994,7 +1004,7 @@ export const ProjectCard = React.memo(function ProjectCard({
       </button>
 
       {/* Collapsible Linked Worktrees */}
-      {linkedWorktrees && linkedWorktrees.length > 0 && (
+      {gitAvailable && linkedWorktrees && linkedWorktrees.length > 0 && (
         <div
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
@@ -1089,7 +1099,7 @@ export const ProjectCard = React.memo(function ProjectCard({
       )}
 
       {/* Bottom Compact Git Status Row */}
-      <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-800/80 text-xs">
+      {gitAvailable && <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-800/80 text-xs">
         <div className="flex items-center gap-1.5 min-w-0">
           <Tooltip content={statusTooltip}>
             <span className="inline-flex items-center gap-1.5 min-w-0 px-1 py-0.5 -ml-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800/70 transition-colors">
@@ -1201,7 +1211,7 @@ export const ProjectCard = React.memo(function ProjectCard({
             </button>
           </Tooltip>
         </div>
-      </div>
+      </div>}
     </div>
   );
 });

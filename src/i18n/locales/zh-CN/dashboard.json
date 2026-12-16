@@ -92,6 +92,7 @@
     "dragSourceBadge": "正在拖拽此卡片...",
     "dragDropHereBadge": "松手移至此处",
     "repoErrorTooltip": "检查仓库状态失败",
+    "notARepo": "非 Git 仓库",
     "untrusted": "未信任",
     "openRemoteTooltip": "在浏览器中打开远程仓库",
     "favoriteTooltip": "收藏",
@@ -100,6 +101,7 @@
     "moreActionsTooltip": "更多操作",
     "removeTooltip": "从列表移除",
     "confirmRemove": "确定从 GitTree 列表中移除仓库“{{name}}”吗？",
+    "confirmRemoveOnly": "确定从项目列表移除“{{name}}”吗？本地文件将保留。",
     "deleteLocalFiles": "同时删除本地 Git 仓库",
     "deleteLocalFilesHint": "永久删除 {{path}}，此操作无法恢复。",
     "menu": {
@@ -375,7 +377,7 @@
       "not_configured": {
         "title": "未配置 / 非 Git 仓库",
         "color": "灰色",
-        "description": "路径尚未初始化为有效 Git 仓库或缺少 Git 状态信息"
+        "description": "文件夹存在，但该目录下没有独立的 Git 仓库"
       }
     }
   },

@@ -44,6 +44,7 @@ import {
   type LabelMatchMode,
 } from '../lib/dashboardView';
 import { resolveProjectRemote } from '../lib/gitRemote';
+import { canUseGit, isNonRepo } from '../lib/projectStatus';
 import toast from 'react-hot-toast';
 
 export interface WorkspaceTab {
@@ -274,6 +275,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   activeTabId: 'home',
 
   openRepoTab: (project: Project) => {
+    if (!canUseGit(project)) return;
     const { tabs } = get();
     const existing = tabs.find((t) => t.id === project.id);
     if (existing) {
@@ -1079,6 +1081,15 @@ useWorkspaceStore.subscribe((state, prev) => {
   const prevPref = dashboardPreferenceFrom(prev);
   if (JSON.stringify(nextPref) !== JSON.stringify(prevPref)) {
     writeDashboardView(nextPref);
+  }
+  if (state.projects !== prev.projects && state.tabs.length > 1) {
+    const folders = new Set(state.projects.filter(isNonRepo).map((p) => p.localPath));
+    const tabs = state.tabs.filter((tab) => !tab.repoPath || !folders.has(tab.repoPath));
+    if (tabs.length !== state.tabs.length) {
+      const activeTabId = tabs.some((tab) => tab.id === state.activeTabId) ? state.activeTabId : 'home';
+      useWorkspaceStore.setState({ tabs, activeTabId });
+      return;
+    }
   }
   if (!workspaceSessionHydrated) return;
   if (state.tabs === prev.tabs && state.activeTabId === prev.activeTabId) return;

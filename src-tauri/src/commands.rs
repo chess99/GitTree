@@ -29,7 +29,12 @@ pub struct AppState {
 const UNTRUSTED_REPOSITORY: &str = "UNTRUSTED_REPOSITORY";
 
 fn normalized_git_common_dir(path: &Path) -> Option<PathBuf> {
-    let repo = git2::Repository::discover(path).ok()?;
+    // Discovery would let a former nested checkout inherit its parent's identity.
+    let repo = git2::Repository::open(path).ok()?;
+    let root = repo.workdir().unwrap_or_else(|| repo.path());
+    if root.canonicalize().ok()? != path.canonicalize().ok()? {
+        return None;
+    }
     let common = repo.commondir();
     Some(
         common
@@ -46,15 +51,15 @@ pub(crate) fn path_is_trusted(repo_path: &Path, trusted_paths: &[PathBuf]) -> bo
     let candidate = repo_path
         .canonicalize()
         .unwrap_or_else(|_| repo_path.to_path_buf());
+    let Some(candidate_common) = normalized_git_common_dir(&candidate) else {
+        return false;
+    };
     if trusted_paths
         .iter()
         .any(|path| path.canonicalize().unwrap_or_else(|_| path.clone()) == candidate)
     {
         return true;
     }
-    let Some(candidate_common) = normalized_git_common_dir(&candidate) else {
-        return false;
-    };
     trusted_paths
         .iter()
         .any(|path| normalized_git_common_dir(path).as_ref() == Some(&candidate_common))
@@ -2060,7 +2065,12 @@ pub async fn open_in_terminal(state: State<'_, AppState>, path: String) -> Resul
 
 #[tauri::command]
 pub async fn open_in_finder(state: State<'_, AppState>, path: String) -> Result<(), String> {
-    ensure_registered_repo(&state, &path)?;
+    // A saved folder remains openable even after its .git entry is removed.
+    let registered = registered_repo_paths(&state);
+    let folder = Path::new(&path);
+    if !registered.iter().any(|root| root == folder) && !path_is_trusted(folder, &registered) {
+        return Err("Folder is not registered in GitTree".to_string());
+    }
     if !Path::new(&path).exists() {
         return Err(format!("Path does not exist: {path}"));
     }
@@ -2617,6 +2627,81 @@ mod tests {
         let sig = git2::Signature::now("Tester", "tester@example.com").expect("sig");
         repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
             .expect("commit");
+    }
+
+    #[test]
+    fn nested_folder_cannot_run_git_in_parent_after_losing_its_metadata() {
+        let root = tempdir().unwrap();
+        let parent = root.path().join("parent");
+        let child = parent.join("child");
+        init_committed_repo(&parent);
+        init_committed_repo(&child);
+        let registered = vec![child.clone()];
+        let trusted = vec![parent.clone()];
+        assert!(path_is_trusted(&child, &registered));
+        assert!(!path_is_trusted(&child, &trusted));
+
+        std::fs::rename(child.join(".git"), root.path().join("saved-git")).unwrap();
+        assert!(!path_is_trusted(&child, &registered));
+        assert!(!path_is_trusted(&child, &trusted));
+        assert!(!path_is_trusted(&parent, &registered));
+        let result = GitCli::run_git(
+            &child,
+            &["rev-parse", "--show-toplevel"],
+            Duration::from_secs(5),
+        );
+        assert!(!result.success, "resolved parent: {}", result.stdout);
+        assert!(
+            GitCli::run_git(
+                &parent,
+                &["rev-parse", "--show-toplevel"],
+                Duration::from_secs(5)
+            )
+            .success
+        );
+    }
+
+    #[tokio::test]
+    async fn refresh_distinguishes_a_former_checkout_from_an_unreadable_repository() {
+        let root = tempdir().unwrap();
+        let parent = root.path().join("parent");
+        let child = parent.join("child");
+        init_committed_repo(&parent);
+        init_committed_repo(&child);
+        std::fs::write(child.join("draft.txt"), "draft").unwrap();
+        let project = RepositoryScanner::new(1).scan_path(&child).pop().unwrap();
+        let pool = GitPool::new(1);
+        let mut dirty = pool.refresh_project(project).await;
+        assert_eq!(dirty.project_status, ProjectStatus::Dirty);
+        dirty.labels.push("keep".into());
+        dirty.remote_url = Some("https://example.com/old.git".into());
+
+        let saved = root.path().join("saved-git");
+        std::fs::rename(child.join(".git"), &saved).unwrap();
+        let folder = pool.refresh_batch(vec![dirty]).await.pop().unwrap();
+        assert_eq!(folder.project_status, ProjectStatus::NotConfigured);
+        let status = folder.git_status.as_ref().unwrap();
+        assert!(!status.is_repo);
+        assert_eq!(status.uncommitted_files, 0);
+        assert!(status.current_branch.is_none());
+        assert!(folder.remote_url.is_none());
+        assert!(folder.last_activity.is_none());
+        assert_eq!(folder.labels, ["keep"]);
+
+        std::fs::write(child.join(".git"), "gitdir: missing").unwrap();
+        let broken = pool.refresh_project(folder).await;
+        assert_eq!(broken.project_status, ProjectStatus::Error);
+        assert!(broken.git_status.is_none());
+        std::fs::remove_file(child.join(".git")).unwrap();
+        std::fs::rename(saved, child.join(".git")).unwrap();
+        let restored = pool.refresh_project(broken).await;
+        assert_eq!(restored.project_status, ProjectStatus::Dirty);
+        assert_eq!(restored.git_status.as_ref().unwrap().uncommitted_files, 1);
+
+        std::fs::rename(&child, root.path().join("moved")).unwrap();
+        let missing = pool.refresh_project(restored).await;
+        assert_eq!(missing.project_status, ProjectStatus::Error);
+        assert!(missing.git_status.is_none());
     }
 
     #[test]
