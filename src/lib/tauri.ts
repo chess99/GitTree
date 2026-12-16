@@ -31,14 +31,21 @@ import type {
   BisectStateInfo,
 } from '../types';
 
+export type RemovalTarget =
+  | { kind: 'repository' | 'folder'; rid: number; path: string }
+  | { kind: 'missing' }
+  | { kind: 'unavailable'; message: string };
+
 export const tauriApi = {
   // Store & Projects
   listProjects: () => invoke<Project[]>('list_projects'),
   upsertProject: (project: Project) => invoke<void>('upsert_project', { project }),
-  deleteProject: (projectId: string, deleteLocalFiles = false, retryEmptyFolder?: number) =>
-    invoke<void>('delete_project', { projectId, deleteLocalFiles, retryEmptyFolder }),
+  prepareProjectRemoval: (projectId: string) =>
+    invoke<RemovalTarget>('prepare_project_removal', { projectId }),
+  deleteProject: (projectId: string, deleteLocalFiles = false, removalTarget?: number) =>
+    invoke<void>('delete_project', { projectId, deleteLocalFiles, removalTarget }),
   // A webview may have already closed the handle. Cleanup cannot undo a successful removal.
-  releaseEmptyFolder: (rid: number) => new Resource(rid).close().catch(() => undefined),
+  releaseRemovalTarget: (rid: number) => new Resource(rid).close().catch(() => undefined),
   reorderProjects: (orderedIds: string[]) =>
     invoke<Project[]>('reorder_projects', { orderedIds }),
   setProjectLabels: (projectId: string, labels: string[]) =>

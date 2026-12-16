@@ -162,21 +162,47 @@ pub async fn upsert_project(state: State<'_, AppState>, project: Project) -> Res
 }
 
 #[tauri::command]
+pub async fn prepare_project_removal(
+    webview: tauri::Webview,
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    use tauri::Manager;
+
+    let store = state.store.clone();
+    let target =
+        tokio::task::spawn_blocking(move || crate::removal::prepare_target(&store, &project_id))
+            .await
+            .map_err(|e| e.to_string())?;
+    Ok(match target {
+        Ok(Some(target)) => {
+            let path = target.path_for_display();
+            let kind = target.kind;
+            let rid = webview.resources_table().add(target);
+            json!({ "kind": kind, "path": path, "rid": rid })
+        }
+        Ok(None) => json!({ "kind": "missing" }),
+        Err(message) => json!({ "kind": "unavailable", "message": message }),
+    })
+}
+
+#[tauri::command]
 pub async fn delete_project(
     webview: tauri::Webview,
     state: State<'_, AppState>,
     project_id: String,
     delete_local_files: Option<bool>,
-    retry_empty_folder: Option<tauri::ResourceId>,
+    removal_target: Option<tauri::ResourceId>,
 ) -> Result<(), serde_json::Value> {
-    use crate::removal::{remove_project, EmptyFolder, RemovalError};
+    use crate::removal::{remove_project, RemovalError, RemovalTarget};
     use serde_json::json;
     use tauri::Manager;
 
     let store = state.store.clone();
     let watcher = state.watcher.clone();
-    let retry = retry_empty_folder
-        .map(|id| webview.resources_table().get::<EmptyFolder>(id))
+    let target = removal_target
+        .map(|id| webview.resources_table().get::<RemovalTarget>(id))
         .transpose()
         .map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || {
@@ -189,7 +215,7 @@ pub async fn delete_project(
             &store,
             &project_id,
             delete_local_files.unwrap_or(false),
-            retry.as_deref(),
+            target.as_deref(),
         );
         drop(removal);
         if result.is_err() {
@@ -202,6 +228,7 @@ pub async fn delete_project(
     .map_err(|err| match err {
         RemovalError::Failed(message) => json!(message),
         RemovalError::InUse => json!({ "kind": "inUse" }),
+        RemovalError::Changed => json!({ "kind": "changed" }),
         RemovalError::Incomplete(message) => json!({ "kind": "incomplete", "message": message }),
         RemovalError::EmptyFolder(folder, message) => {
             let rid = webview.resources_table().add(*folder);
@@ -2514,7 +2541,11 @@ mod tests {
         store.upsert_project(added_again.clone()).unwrap();
         store.merge_statuses(vec![stale]).unwrap();
         assert_eq!(store.load_projects()[1], added_again);
-        remove_project(&store, "repo", true, None).expect("delete checkout");
+        let target = crate::removal::prepare_target(&store, "repo")
+            .unwrap()
+            .unwrap();
+        remove_project(&store, "repo", true, Some(&target)).expect("delete checkout");
+        drop(target);
         assert!(!checkout.exists());
         assert_eq!(store.load_projects(), remaining);
     }

@@ -10,7 +10,8 @@ pub(crate) enum RemovalError {
     Failed(String),
     InUse,
     Incomplete(String),
-    EmptyFolder(Box<EmptyFolder>, String),
+    EmptyFolder(Box<RemovalTarget>, String),
+    Changed,
 }
 
 impl From<String> for RemovalError {
@@ -19,23 +20,104 @@ impl From<String> for RemovalError {
     }
 }
 
-// The webview holds this resource only while the user decides what to do.
-// Keeping the original handle open lets us reject a replacement at the same path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum TargetKind {
+    Repository,
+    Folder,
+    EmptyRetry,
+}
+
+// Keep a handle from the moment the dialog opens to detect a replacement at the same path.
 #[derive(Debug)]
-pub(crate) struct EmptyFolder {
+pub(crate) struct RemovalTarget {
     project_id: String,
     created_at: String,
     path: PathBuf,
     handle: Handle,
+    pub kind: TargetKind,
 }
 
-impl tauri::Resource for EmptyFolder {}
+impl tauri::Resource for RemovalTarget {}
+
+impl RemovalTarget {
+    pub fn path_for_display(&self) -> String {
+        let path = self.path.to_string_lossy();
+        #[cfg(windows)]
+        {
+            if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+                return format!(r"\\{unc}");
+            }
+            if let Some(drive) = path.strip_prefix(r"\\?\") {
+                return drive.to_string();
+            }
+        }
+        path.into_owned()
+    }
+}
+
+fn folder_kind(path: &Path) -> io::Result<TargetKind> {
+    match path.join(".git").symlink_metadata() {
+        Ok(_) => Ok(TargetKind::Repository),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(TargetKind::Folder),
+        Err(err) => Err(err),
+    }
+}
+
+fn project_directory(
+    store: &ProjectStore,
+    project: &Project,
+    projects: &[Project],
+) -> Result<PathBuf, String> {
+    let others = projects
+        .iter()
+        .filter(|p| p.id != project.id)
+        .map(|p| PathBuf::from(&p.local_path))
+        .collect::<Vec<_>>();
+    let path = checked_directory(Path::new(&project.local_path), &others)?;
+    if store
+        .data_dir()
+        .canonicalize()
+        .is_ok_and(|dir| dir.starts_with(&path))
+    {
+        return Err("This folder contains GitTree's application data".into());
+    }
+    Ok(path)
+}
+
+pub(crate) fn prepare_target(
+    store: &ProjectStore,
+    project_id: &str,
+) -> Result<Option<RemovalTarget>, String> {
+    let projects = store.load_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == project_id)
+        .ok_or_else(|| format!("Project not found: {project_id}"))?;
+    if !Path::new(&project.local_path)
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(None);
+    }
+    let path = project_directory(store, project, &projects)?;
+    let handle = Handle::from_path(&path).map_err(|e| e.to_string())?;
+    fs::read_dir(&path).map_err(|e| e.to_string())?;
+    let kind = folder_kind(&path).map_err(|e| e.to_string())?;
+    Ok(Some(RemovalTarget {
+        project_id: project.id.clone(),
+        created_at: project.created_at.clone(),
+        path,
+        handle,
+        kind,
+    }))
+}
 
 pub(crate) fn remove_project(
     store: &ProjectStore,
     project_id: &str,
     delete_files: bool,
-    retry: Option<&EmptyFolder>,
+    target: Option<&RemovalTarget>,
 ) -> Result<(), RemovalError> {
     if delete_files {
         let projects = store.load_projects();
@@ -43,16 +125,9 @@ pub(crate) fn remove_project(
             .iter()
             .find(|p| p.id == project_id)
             .ok_or_else(|| format!("Project not found: {project_id}"))?;
-        let path = Path::new(&project.local_path);
-        if path.try_exists().map_err(|e| e.to_string())? {
-            let others: Vec<PathBuf> = projects
-                .iter()
-                .filter(|p| p.id != project_id)
-                .map(|p| PathBuf::from(&p.local_path))
-                .collect();
-            let canonical = checked_directory(path, &others)?;
-            delete_checkout(project, canonical, retry)?;
-        }
+        let original = target.ok_or(RemovalError::Changed)?;
+        let path = project_directory(store, project, &projects)?;
+        delete_directory(project, path, original)?;
     }
     store
         .delete_project(project_id)
@@ -61,6 +136,9 @@ pub(crate) fn remove_project(
 }
 
 fn checked_directory(path: &Path, other_paths: &[PathBuf]) -> Result<PathBuf, String> {
+    if !path.is_absolute() {
+        return Err("Local path must be absolute".into());
+    }
     let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
     if !metadata.is_dir() {
         return Err("Local path is not a directory".to_string());
@@ -80,7 +158,7 @@ fn checked_directory(path: &Path, other_paths: &[PathBuf]) -> Result<PathBuf, St
         return Err("Refusing to delete a top-level directory".to_string());
     }
     if let Some(home) = dirs::home_dir().and_then(|dir| dir.canonicalize().ok()) {
-        if canonical == home {
+        if home.starts_with(&canonical) {
             return Err("Refusing to delete the home directory".to_string());
         }
     }
@@ -89,7 +167,7 @@ fn checked_directory(path: &Path, other_paths: &[PathBuf]) -> Result<PathBuf, St
         if other_path == canonical {
             return Err("Another project uses this same folder".to_string());
         }
-        if other_path.starts_with(&canonical) {
+        if other_path.starts_with(&canonical) || other.starts_with(path) {
             return Err("Another tracked project is inside this folder".to_string());
         }
     }
@@ -112,35 +190,32 @@ fn check_delete_access(path: &Path) -> Result<fs::File, RemovalError> {
         })
 }
 
-fn delete_checkout(
+fn delete_directory(
     project: &Project,
     path: PathBuf,
-    retry: Option<&EmptyFolder>,
+    original: &RemovalTarget,
 ) -> Result<(), RemovalError> {
-    if retry.is_none() && !path.join(".git").exists() {
-        return Err(RemovalError::Failed(
-            "Refusing to delete a folder that is not a Git repository".into(),
-        ));
+    let empty_only = original.kind == TargetKind::EmptyRetry;
+    if original.project_id != project.id
+        || original.created_at != project.created_at
+        || original.path != path
+        || (!empty_only && folder_kind(&path).map_err(|e| e.to_string())? != original.kind)
+    {
+        return Err(RemovalError::Changed);
     }
     // Keep DELETE access until the recursive operation finishes so a conflicting
     // directory handle cannot slip in after preflight.
     #[cfg(windows)]
-    let _access = if retry.is_none() {
+    let _access = if !empty_only {
         Some(check_delete_access(&path)?)
     } else {
         None
     };
     let handle = Handle::from_path(&path).map_err(|e| e.to_string())?;
-    let result = if let Some(original) = retry {
-        if original.project_id != project.id
-            || original.created_at != project.created_at
-            || original.path != path
-            || original.handle != handle
-        {
-            return Err(RemovalError::Failed(
-                "The original folder has changed".into(),
-            ));
-        }
+    if original.handle != handle {
+        return Err(RemovalError::Changed);
+    }
+    let result = if empty_only {
         // An empty-folder retry must never recurse, even if a new .git has appeared.
         fs::remove_dir(&path)
     } else {
@@ -161,7 +236,8 @@ fn classify_failure(
     match fs::read_dir(&path).map(|mut entries| entries.next().is_none()) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Ok(true) => Err(RemovalError::EmptyFolder(
-            Box::new(EmptyFolder {
+            Box::new(RemovalTarget {
+                kind: TargetKind::EmptyRetry,
                 project_id: project.id.clone(),
                 created_at: project.created_at.clone(),
                 path,
@@ -189,7 +265,7 @@ mod tests {
         (root, store, project, path.canonicalize().unwrap())
     }
 
-    fn empty_after_failure(project: &Project, path: &Path) -> EmptyFolder {
+    fn empty_after_failure(project: &Project, path: &Path) -> RemovalTarget {
         let handle = Handle::from_path(path).unwrap();
         fs::remove_dir_all(path.join(".git")).unwrap();
         let failure = classify_failure(
@@ -205,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn removal_protects_shared_nested_and_non_repository_paths() {
+    fn removal_protects_shared_nested_and_unconfirmed_paths() {
         let (_root, store, project, path) = checkout();
         let nested = path.join("nested");
         git2::Repository::init(&nested).unwrap();
@@ -216,9 +292,75 @@ mod tests {
         fs::remove_dir_all(path.join(".git")).unwrap();
         assert!(matches!(
             remove_project(&store, &project.id, true, None),
-            Err(RemovalError::Failed(message)) if message.contains("not a Git repository")
+            Err(RemovalError::Changed)
         ));
         assert!(path.exists());
+    }
+
+    #[test]
+    fn plain_folders_require_explicit_deletion_even_when_empty() {
+        for has_files in [true, false] {
+            for delete in [true, false] {
+                let (_root, store, project, path) = checkout();
+                fs::remove_dir_all(path.join(".git")).unwrap();
+                if has_files {
+                    fs::create_dir(path.join("sub")).unwrap();
+                    fs::write(path.join("sub/notes.txt"), "keep").unwrap();
+                }
+                let target = prepare_target(&store, &project.id).unwrap().unwrap();
+                assert_eq!(target.kind, TargetKind::Folder);
+                remove_project(&store, &project.id, delete, delete.then_some(&target)).unwrap();
+                drop(target);
+                assert_eq!(path.exists(), !delete);
+                assert_eq!(path.join("sub/notes.txt").exists(), has_files && !delete);
+                assert!(store.load_projects().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn replacing_a_directory_or_changing_its_kind_invalidates_confirmation() {
+        let (root, store, project, path) = checkout();
+        let repo = prepare_target(&store, &project.id).unwrap().unwrap();
+        assert_eq!(repo.kind, TargetKind::Repository);
+        fs::remove_dir_all(path.join(".git")).unwrap();
+        assert!(matches!(
+            remove_project(&store, &project.id, true, Some(&repo)),
+            Err(RemovalError::Changed)
+        ));
+        let folder = prepare_target(&store, &project.id).unwrap().unwrap();
+        fs::rename(&path, root.path().join("old")).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("unrelated.txt"), "preserve").unwrap();
+        assert!(matches!(
+            remove_project(&store, &project.id, true, Some(&folder)),
+            Err(RemovalError::Changed)
+        ));
+        assert!(path.join("unrelated.txt").exists());
+        assert_eq!(store.load_projects().len(), 1);
+    }
+
+    #[test]
+    fn newly_registered_nested_project_blocks_confirmed_deletion() {
+        let (_root, store, project, path) = checkout();
+        fs::remove_dir_all(path.join(".git")).unwrap();
+        let folder = prepare_target(&store, &project.id).unwrap().unwrap();
+        let nested = path.join("child");
+        git2::Repository::init(&nested).unwrap();
+        let child = RepositoryScanner::new(1).scan_path(&nested).pop().unwrap();
+        store.upsert_project(child).unwrap();
+        assert!(remove_project(&store, &project.id, true, Some(&folder)).is_err());
+        assert!(nested.join(".git").exists());
+        assert_eq!(store.load_projects().len(), 2);
+    }
+
+    #[test]
+    fn missing_folder_can_only_be_unlisted() {
+        let (_root, store, project, path) = checkout();
+        fs::remove_dir_all(&path).unwrap();
+        assert!(prepare_target(&store, &project.id).unwrap().is_none());
+        remove_project(&store, &project.id, false, None).unwrap();
+        assert!(store.load_projects().is_empty());
     }
 
     #[cfg(windows)]
@@ -227,6 +369,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let (_root, store, project, path) = checkout();
         fs::write(path.join("notes.txt"), "keep").unwrap();
+        let target = prepare_target(&store, &project.id).unwrap().unwrap();
         let lock = fs::OpenOptions::new()
             .read(true)
             .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE, no FILE_SHARE_DELETE
@@ -234,14 +377,15 @@ mod tests {
             .open(&path)
             .unwrap();
         assert!(matches!(
-            remove_project(&store, &project.id, true, None),
+            remove_project(&store, &project.id, true, Some(&target)),
             Err(RemovalError::InUse)
         ));
         assert!(path.join(".git").is_dir());
         assert_eq!(fs::read_to_string(path.join("notes.txt")).unwrap(), "keep");
         assert_eq!(store.load_projects().len(), 1);
         drop(lock);
-        remove_project(&store, &project.id, true, None).unwrap();
+        remove_project(&store, &project.id, true, Some(&target)).unwrap();
+        drop(target);
         assert!(!path.exists());
         assert!(store.load_projects().is_empty());
     }
@@ -253,13 +397,14 @@ mod tests {
         let (_root, store, project, path) = checkout();
         let file = path.join("notes.txt");
         fs::write(&file, "keep").unwrap();
+        let target = prepare_target(&store, &project.id).unwrap().unwrap();
         let _lock = fs::OpenOptions::new()
             .read(true)
             .share_mode(3)
             .open(&file)
             .unwrap();
         assert!(matches!(
-            remove_project(&store, &project.id, true, None),
+            remove_project(&store, &project.id, true, Some(&target)),
             Err(RemovalError::Incomplete(_))
         ));
         assert_eq!(fs::read_to_string(file).unwrap(), "keep");
@@ -280,7 +425,7 @@ mod tests {
         fs::create_dir(&path).unwrap();
         assert!(matches!(
             remove_project(&store, &project.id, true, Some(&retry)),
-            Err(RemovalError::Failed(_))
+            Err(RemovalError::Changed)
         ));
         assert!(path.is_dir());
         assert_eq!(store.load_projects().len(), 1);

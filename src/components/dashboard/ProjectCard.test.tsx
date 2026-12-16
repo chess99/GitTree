@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { invoke } from '@tauri-apps/api/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
+import { tauriApi } from '../../lib/tauri';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import type { Project } from '../../types';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -36,10 +37,11 @@ const checkout: Project = {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.mocked(invoke).mockReset();
 });
 
-it('keeps folder actions and hides stale Git data and local deletion for a former checkout', async () => {
+it('keeps folder actions, hides stale Git data and defaults to removing only the saved entry', async () => {
   await i18n.changeLanguage('en-US');
   const folder: Project = { ...checkout, projectStatus: 'not_configured' };
   const store = useWorkspaceStore.getState();
@@ -65,12 +67,15 @@ it('keeps folder actions and hides stale Git data and local deletion for a forme
   fireEvent.click(screen.getByTitle('More actions'));
   expect(screen.getByText('Copy Local Path')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Open Workspace Tab' })).toBeNull();
+  vi.mocked(invoke).mockResolvedValueOnce({ kind: 'folder', rid: 12, path: folder.localPath });
+  const release = vi.spyOn(tauriApi, 'releaseRemovalTarget').mockResolvedValue(undefined);
   fireEvent.click(screen.getByTitle('Remove from project list'));
   const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.queryByRole('checkbox')).toBeNull();
+  expect(dialog.getByRole('checkbox', { name: /Also delete the local folder/ })).not.toBeChecked();
   fireEvent.click(dialog.getByRole('button', { name: 'Remove' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('delete_project', {
     projectId: folder.id,
     deleteLocalFiles: false,
   }));
+  await waitFor(() => expect(release).toHaveBeenCalledWith(12));
 });

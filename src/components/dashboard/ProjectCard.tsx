@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '../../types';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
-import { confirmDialogChoice } from '../../stores/useConfirmStore';
+import { confirmProjectRemoval } from '../../lib/projectRemoval';
 import { Tooltip } from '../common/Tooltip';
 import { labelCatalog, labelColorClass } from '../../lib/labels';
 import { canUseGit, resolveProjectStatusStyle } from '../../lib/projectStatus';
@@ -177,21 +177,7 @@ export const ProjectCard = React.memo(function ProjectCard({
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const result = await confirmDialogChoice({
-      title: t('dashboard:card.removeTooltip'),
-      message: t(gitAvailable ? 'dashboard:card.confirmRemove' : 'dashboard:card.confirmRemoveOnly', {
-        name: project.name,
-      }),
-      confirmText: t('common:actions.remove'),
-      danger: true,
-      checkboxLabel: gitAvailable ? t('dashboard:card.deleteLocalFiles') : undefined,
-      checkboxHint: gitAvailable
-        ? t('dashboard:card.deleteLocalFilesHint', { path: project.localPath })
-        : undefined,
-    });
-    if (result.confirmed) {
-      await deleteProject(project.id, gitAvailable && result.checked);
-    }
+    await confirmProjectRemoval(project, deleteProject);
   };
 
   const handleOpenTerminal = (e: React.MouseEvent) => {
