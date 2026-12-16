@@ -2,6 +2,7 @@ pub mod commands;
 pub mod git;
 pub mod importer;
 pub mod models;
+mod removal;
 pub mod scanner;
 pub mod store;
 pub mod updater;

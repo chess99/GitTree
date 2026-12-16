@@ -8,6 +8,7 @@ import type {
   WorktreeInfo,
 } from '../types';
 import { tauriApi } from '../lib/tauri';
+import { removeProjectWithRecovery } from '../lib/projectRemoval';
 import {
   isUpdateVersionSkipped,
   readSkippedUpdateVersion,
@@ -736,9 +737,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   deleteProject: async (projectId: string, deleteLocalFiles = false) => {
     if (get().removingProjectIds.has(projectId)) return;
+    const project = get().projects.find((p) => p.id === projectId);
+    if (!project) return;
     set((state) => ({ removingProjectIds: new Set(state.removingProjectIds).add(projectId) }));
+    let incomplete = false;
     try {
-      await tauriApi.deleteProject(projectId, deleteLocalFiles);
+      const outcome = await removeProjectWithRecovery(projectId, project.localPath, deleteLocalFiles);
+      if (outcome === 'cancelled') return;
+      if (outcome === 'incomplete') {
+        incomplete = true;
+        return;
+      }
       removalRevision += 1;
       set((state) => {
         const nextSelected = new Set(state.selectedProjectIds);
@@ -755,9 +764,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           activeTabId: closingActive ? 'home' : state.activeTabId,
         };
       });
-      toast.success(
-        i18n.t(deleteLocalFiles ? 'dashboard:toast.removedWithFiles' : 'dashboard:toast.removed')
-      );
+      toast.success(i18n.t(`dashboard:toast.${outcome}`));
     } catch (e: unknown) {
       toast.error(i18n.t('dashboard:toast.removeFailed', { error: String(e) }));
     } finally {
@@ -766,6 +773,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         removingProjectIds.delete(projectId);
         return { removingProjectIds };
       });
+      if (incomplete) void get().refreshSingleProject(projectId, true);
     }
   },
 

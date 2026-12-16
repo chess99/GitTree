@@ -158,19 +158,34 @@ pub async fn upsert_project(state: State<'_, AppState>, project: Project) -> Res
 
 #[tauri::command]
 pub async fn delete_project(
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     project_id: String,
     delete_local_files: Option<bool>,
-) -> Result<(), String> {
+    retry_empty_folder: Option<tauri::ResourceId>,
+) -> Result<(), serde_json::Value> {
+    use crate::removal::{remove_project, EmptyFolder, RemovalError};
+    use serde_json::json;
+    use tauri::Manager;
+
     let store = state.store.clone();
     let watcher = state.watcher.clone();
+    let retry = retry_empty_folder
+        .map(|id| webview.resources_table().get::<EmptyFolder>(id))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || {
         let removal = store
             .begin_removal(&project_id)
             .map_err(|e| e.to_string())?;
         // Stop watching before touching the checkout. Other repositories remain live.
         watcher.sync_projects(&store);
-        let result = remove_project(&store, &project_id, delete_local_files.unwrap_or(false));
+        let result = remove_project(
+            &store,
+            &project_id,
+            delete_local_files.unwrap_or(false),
+            retry.as_deref(),
+        );
         drop(removal);
         if result.is_err() {
             watcher.sync_projects(&store);
@@ -179,64 +194,15 @@ pub async fn delete_project(
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-fn remove_project(
-    store: &ProjectStore,
-    project_id: &str,
-    delete_files: bool,
-) -> Result<(), String> {
-    if delete_files {
-        let projects = store.load_projects();
-        let project = projects
-            .iter()
-            .find(|p| p.id == project_id)
-            .ok_or_else(|| format!("Project not found: {project_id}"))?;
-        let local_path = PathBuf::from(&project.local_path);
-        let others: Vec<PathBuf> = projects
-            .iter()
-            .filter(|p| p.id != project_id)
-            .map(|p| PathBuf::from(&p.local_path))
-            .collect();
-        if local_path.try_exists().map_err(|e| e.to_string())? {
-            delete_local_repository(&local_path, &others)?;
+    .map_err(|err| match err {
+        RemovalError::Failed(message) => json!(message),
+        RemovalError::InUse => json!({ "kind": "inUse" }),
+        RemovalError::Incomplete(message) => json!({ "kind": "incomplete", "message": message }),
+        RemovalError::EmptyFolder(folder, message) => {
+            let rid = webview.resources_table().add(*folder);
+            json!({ "kind": "emptyFolder", "rid": rid, "message": message })
         }
-    }
-    store.delete_project(project_id).map_err(|e| e.to_string())
-}
-
-/// Delete a checkout only when it is a Git worktree or repository, and not a
-/// protected or shared directory.
-fn delete_local_repository(path: &Path, other_paths: &[PathBuf]) -> Result<(), String> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|e| format!("Cannot resolve repository path: {e}"))?;
-    if !canonical.is_dir() {
-        return Err("Local path is not a directory".to_string());
-    }
-    if !canonical.join(".git").exists() {
-        return Err("Refusing to delete a folder that is not a Git repository".to_string());
-    }
-    if canonical.parent().is_none() || canonical.components().count() < 3 {
-        return Err("Refusing to delete a top-level directory".to_string());
-    }
-    if let Some(home) = dirs::home_dir().and_then(|dir| dir.canonicalize().ok()) {
-        if canonical == home {
-            return Err("Refusing to delete the home directory".to_string());
-        }
-    }
-
-    for other in other_paths {
-        let other_path = other.canonicalize().unwrap_or_else(|_| other.clone());
-        if other_path == canonical {
-            return Err("Another project uses this same folder".to_string());
-        }
-        if other_path.starts_with(&canonical) {
-            return Err("Another tracked project is inside this folder".to_string());
-        }
-    }
-
-    std::fs::remove_dir_all(&canonical).map_err(|e| format!("Failed to delete repository: {e}"))
+    })
 }
 
 #[tauri::command]
@@ -2483,6 +2449,8 @@ mod tests {
 
     #[test]
     fn refresh_during_and_after_removal_cannot_restore_a_checkout() {
+        use crate::removal::remove_project;
+
         let root = tempdir().expect("tempdir");
         let store = ProjectStore::new(root.path().join("data"));
         let checkout = root.path().join("checkout");
@@ -2523,7 +2491,7 @@ mod tests {
         assert_eq!(merged[1].project_status, ProjectStatus::Dirty);
         assert!(merged[1].favorite);
 
-        remove_project(&store, "repo", false).expect("remove from list");
+        remove_project(&store, "repo", false, None).expect("remove from list");
         drop(removal);
         assert!(checkout.join(".git").is_dir());
         store.merge_statuses(vec![stale.clone()]).unwrap();
@@ -2536,35 +2504,9 @@ mod tests {
         store.upsert_project(added_again.clone()).unwrap();
         store.merge_statuses(vec![stale]).unwrap();
         assert_eq!(store.load_projects()[1], added_again);
-        remove_project(&store, "repo", true).expect("delete checkout");
+        remove_project(&store, "repo", true, None).expect("delete checkout");
         assert!(!checkout.exists());
         assert_eq!(store.load_projects(), remaining);
-    }
-
-    #[test]
-    fn test_delete_local_repository_removes_git_checkout_only() {
-        let root = tempdir().expect("tempdir");
-        let repo = root.path().join("demo");
-        std::fs::create_dir_all(repo.join(".git")).expect("mkdir git");
-        std::fs::write(repo.join("README.md"), "hi\n").expect("write");
-
-        delete_local_repository(&repo, &[]).expect("delete repo");
-        assert!(!repo.exists());
-
-        let plain = root.path().join("notes");
-        std::fs::create_dir_all(&plain).expect("mkdir plain");
-        let rejected = delete_local_repository(&plain, &[]).expect_err("not a repo");
-        assert!(rejected.contains("not a Git repository"));
-        assert!(plain.exists());
-
-        let parent = root.path().join("parent");
-        let nested = parent.join("nested");
-        std::fs::create_dir_all(parent.join(".git")).expect("parent git");
-        std::fs::create_dir_all(nested.join(".git")).expect("nested git");
-        let rejected =
-            delete_local_repository(&parent, std::slice::from_ref(&nested)).expect_err("nested");
-        assert!(rejected.contains("inside this folder"));
-        assert!(parent.exists());
     }
 
     #[test]
