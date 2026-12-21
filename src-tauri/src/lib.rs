@@ -171,6 +171,10 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = tauri::Builder::default();
 
+    let builder = match updater::update_public_key() {
+        Some(key) => builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build()),
+        None => builder,
+    };
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -319,6 +323,7 @@ pub fn run() {
             commands::get_app_version,
             commands::hide_main_window,
             commands::check_for_updates,
+            updater::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

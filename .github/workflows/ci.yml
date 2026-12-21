@@ -52,7 +52,7 @@ jobs:
         run: npm test
 
       - name: Run release script unit tests
-        run: node --test .github/scripts/generate-release-notes.test.mjs
+        run: node --test .github/scripts/generate-release-notes.test.mjs .github/scripts/sign-updates.test.mjs
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable

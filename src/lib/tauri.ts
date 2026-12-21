@@ -1,4 +1,4 @@
-import { invoke, Resource } from '@tauri-apps/api/core';
+import { Channel, invoke, Resource } from '@tauri-apps/api/core';
 import type {
   Project,
   BranchInfo,
@@ -386,5 +386,10 @@ export const tauriApi = {
   openExternalUrl: (url: string) => invoke<void>('open_external_url', { url }),
   getAppVersion: () => invoke<string>('get_app_version'),
   hideMainWindow: () => invoke<void>('hide_main_window'),
+  installUpdate: (version: string, onProgress: (percent: number) => void) => {
+    const progress = new Channel<number>();
+    progress.onmessage = onProgress;
+    return invoke<void>('install_update', { version, progress });
+  },
   checkForUpdates: () => invoke<UpdateCheckResult>('check_for_updates'),
 };

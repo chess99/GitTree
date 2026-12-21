@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowUpCircle, ExternalLink, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -28,12 +29,24 @@ export function UpdateModal() {
     }))
   );
 
-  useEscapeKey(isUpdateModalOpen, closeUpdateModal);
+  const [progress, setProgress] = useState<number | null>(null);
+  const installing = progress !== null;
+  useEscapeKey(isUpdateModalOpen && !installing, closeUpdateModal);
 
   if (!isUpdateModalOpen || !updateInfo) return null;
 
   const publishedDate = formatPublishedDate(updateInfo.publishedAt, i18n.language);
   const notes = updateInfo.releaseNotes?.trim();
+
+  const handleInstall = async () => {
+    setProgress(0);
+    try {
+      await tauriApi.installUpdate(updateInfo.latestVersion, setProgress);
+    } catch {
+      toast.error(t('settings:update.installFailed'));
+      setProgress(null);
+    }
+  };
 
   const handleOpenDownload = async () => {
     try {
@@ -64,6 +77,7 @@ export function UpdateModal() {
           </div>
           <button
             type="button"
+            disabled={installing}
             onClick={closeUpdateModal}
             aria-label={t('common:actions.close')}
             className="p-1 rounded-md text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
@@ -107,6 +121,7 @@ export function UpdateModal() {
         <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950/30 shrink-0 text-xs">
           <button
             type="button"
+            disabled={installing}
             onClick={() => skipUpdateVersion(updateInfo.latestVersion)}
             className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 font-medium"
           >
@@ -116,19 +131,24 @@ export function UpdateModal() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={closeUpdateModal}
-              className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 font-medium"
-            >
-              {t('common:actions.close')}
-            </button>
-            <button
-              type="button"
+              disabled={installing}
               onClick={() => void handleOpenDownload()}
-              className="px-4 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-semibold inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 text-teal-700 dark:text-teal-300 hover:underline disabled:opacity-50"
             >
               <span>{t('settings:update.downloadButton')}</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </button>
+            {updateInfo.canInstall && (
+              <button
+                type="button"
+                disabled={installing}
+                onClick={() => void handleInstall()}
+                className="px-4 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-semibold disabled:opacity-60"
+              >
+                {t(installing ? 'settings:update.installing' : 'settings:update.install')}
+                {installing && progress > 0 && progress < 100 && ` ${progress}%`}
+              </button>
+            )}
           </div>
         </div>
       </div>
