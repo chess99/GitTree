@@ -38,9 +38,9 @@ const SCAN_INCLUDE_WORKTREES_KEY = 'gittree.scanIncludeWorktrees';
 
 function readScanIncludeWorktreesPreference(): boolean {
   try {
-    return window.localStorage.getItem(SCAN_INCLUDE_WORKTREES_KEY) === 'true';
+    return window.localStorage.getItem(SCAN_INCLUDE_WORKTREES_KEY) !== 'false';
   } catch {
-    return false;
+    return true;
   }
 }
 

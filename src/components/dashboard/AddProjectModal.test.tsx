@@ -202,7 +202,7 @@ describe('AddProjectModal label binding on import', () => {
       expect(mockedInvoke).toHaveBeenCalledWith('scan_directory', {
         path: '/repos/reqs/req-1',
         maxDepth: 3,
-        includeWorktrees: false,
+        includeWorktrees: true,
       });
     });
 
@@ -216,10 +216,10 @@ describe('AddProjectModal label binding on import', () => {
       expect(mockedInvoke).toHaveBeenCalledWith('scan_directory', {
         path: '/repos/reqs/req-1',
         maxDepth: 3,
-        includeWorktrees: true,
+        includeWorktrees: false,
       });
     });
-    expect(window.localStorage.getItem('gittree.scanIncludeWorktrees')).toBe('true');
+    expect(window.localStorage.getItem('gittree.scanIncludeWorktrees')).toBe('false');
 
     fireEvent.click(screen.getByRole('button', { name: '本地路径' }));
     fireEvent.change(screen.getByPlaceholderText('/Users/username/Projects/my-app'), {
