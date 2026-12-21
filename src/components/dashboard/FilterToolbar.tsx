@@ -302,9 +302,9 @@ export function FilterToolbar({
         </div>
 
         {/* Orthogonal Status Filter Dropdown (Worktree x Sync) */}
-        <div className="relative" ref={statusDropdownRef}>
+        <div className="relative shrink-0" ref={statusDropdownRef}>
           <div
-            className={`inline-flex items-center h-8 rounded-md border overflow-hidden transition-colors ${
+            className={`inline-flex items-center h-8 w-[216px] rounded-md border overflow-hidden transition-colors ${
               isStatusActive
                 ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-800 dark:text-teal-300'
                 : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-750'
@@ -314,15 +314,16 @@ export function FilterToolbar({
               type="button"
               aria-expanded={statusDropdownOpen}
               aria-label={t('toolbar.statusFilterTitle')}
+              title={statusSummary}
               onClick={() => setStatusDropdownOpen((open) => !open)}
-              className="h-full px-2 flex items-center gap-1.5 text-xs whitespace-nowrap max-w-[230px]"
+              className="flex-1 min-w-0 h-full px-2 flex items-center gap-1.5 text-xs whitespace-nowrap"
             >
               <Filter className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{statusSummary}</span>
+              <span className="truncate flex-1 text-left">{statusSummary}</span>
               <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
             </button>
             {isStatusActive && (
-              <Tooltip content={t('toolbar.clearStatusFilter')} placement="bottom" className="h-full">
+              <Tooltip content={t('toolbar.clearStatusFilter')} placement="bottom" className="h-full shrink-0">
                 <button
                   type="button"
                   onClick={resetStatusFilters}
@@ -336,7 +337,7 @@ export function FilterToolbar({
           </div>
 
           {statusDropdownOpen && (
-            <div className="absolute left-0 mt-1 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-30 flex flex-col max-h-96 overflow-hidden">
+            <div className="absolute left-0 mt-1 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-30 flex flex-col max-h-[min(440px,75vh)] overflow-hidden">
               <div className="shrink-0 px-3 py-2 border-b border-gray-100 dark:border-gray-700/80 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                   {t('toolbar.statusFilterTitle')}
