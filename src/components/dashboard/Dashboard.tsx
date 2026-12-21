@@ -47,7 +47,8 @@ export function Dashboard({
     setDashboardView,
     openRepoTab,
     searchQuery,
-    statusFilter,
+    worktreeFilter,
+    syncFilter,
     selectedLabels,
     labelMatchMode,
     favoritesOnly,
@@ -66,7 +67,8 @@ export function Dashboard({
       setDashboardView: s.setDashboardView,
       openRepoTab: s.openRepoTab,
       searchQuery: s.searchQuery,
-      statusFilter: s.statusFilter,
+      worktreeFilter: s.worktreeFilter,
+      syncFilter: s.syncFilter,
       selectedLabels: s.selectedLabels,
       labelMatchMode: s.labelMatchMode,
       favoritesOnly: s.favoritesOnly,
@@ -105,13 +107,23 @@ export function Dashboard({
     () =>
       filterProjects(projects, {
         searchQuery,
-        statusFilter,
+        worktreeFilter,
+        syncFilter,
         selectedLabels,
         labelMatchMode,
         favoritesOnly,
         showArchived,
       }),
-    [projects, searchQuery, statusFilter, favoritesOnly, showArchived, selectedLabels, labelMatchMode]
+    [
+      projects,
+      searchQuery,
+      worktreeFilter,
+      syncFilter,
+      favoritesOnly,
+      showArchived,
+      selectedLabels,
+      labelMatchMode,
+    ]
   );
 
   // 2. Sort

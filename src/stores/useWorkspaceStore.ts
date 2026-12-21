@@ -3,7 +3,6 @@ import type {
   AppSettings,
   LanguagePreference,
   Project,
-  ProjectStatus,
   UpdateCheckResult,
   WorktreeInfo,
 } from '../types';
@@ -43,6 +42,8 @@ import {
   type DashboardSubView,
   type DashboardViewPreference,
   type LabelMatchMode,
+  type SyncFilter,
+  type WorktreeFilter,
 } from '../lib/dashboardView';
 import { resolveProjectRemote } from '../lib/gitRemote';
 import { canUseGit, isNonRepo } from '../lib/projectStatus';
@@ -111,8 +112,12 @@ interface WorkspaceState {
   // Filters & Layout
   searchQuery: string;
   setSearchQuery: (query: string) => void;
-  statusFilter: ProjectStatus | 'all';
-  setStatusFilter: (status: ProjectStatus | 'all') => void;
+  worktreeFilter: WorktreeFilter;
+  setWorktreeFilter: (filter: WorktreeFilter) => void;
+  syncFilter: SyncFilter;
+  setSyncFilter: (filter: SyncFilter) => void;
+  setStatusFilters: (worktreeFilter: WorktreeFilter, syncFilter: SyncFilter) => void;
+  resetStatusFilters: () => void;
   selectedLabels: string[];
   setSelectedLabels: (labels: string[]) => void;
   labelMatchMode: LabelMatchMode;
@@ -275,7 +280,8 @@ function dashboardPreferenceFrom(state: {
   layout: BoardLayout;
   groupBy: BoardGroupBy;
   sortBy: BoardSortBy;
-  statusFilter: WorkspaceState['statusFilter'];
+  worktreeFilter: WorktreeFilter;
+  syncFilter: SyncFilter;
   selectedLabels: string[];
   labelMatchMode: LabelMatchMode;
   favoritesOnly: boolean;
@@ -288,7 +294,8 @@ function dashboardPreferenceFrom(state: {
     layout: state.layout,
     groupBy: state.groupBy,
     sortBy: state.sortBy,
-    statusFilter: state.statusFilter,
+    worktreeFilter: state.worktreeFilter,
+    syncFilter: state.syncFilter,
     selectedLabels: state.selectedLabels,
     labelMatchMode: state.labelMatchMode,
     favoritesOnly: state.favoritesOnly,
@@ -564,8 +571,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   searchQuery: initialView.searchQuery,
   setSearchQuery: (searchQuery) => set({ searchQuery }),
-  statusFilter: initialView.statusFilter,
-  setStatusFilter: (statusFilter) => set({ statusFilter }),
+  worktreeFilter: initialView.worktreeFilter,
+  setWorktreeFilter: (worktreeFilter) => set({ worktreeFilter }),
+  syncFilter: initialView.syncFilter,
+  setSyncFilter: (syncFilter) => set({ syncFilter }),
+  setStatusFilters: (worktreeFilter, syncFilter) => set({ worktreeFilter, syncFilter }),
+  resetStatusFilters: () => set({ worktreeFilter: 'all', syncFilter: 'all' }),
   selectedLabels: initialView.selectedLabels,
   setSelectedLabels: (selectedLabels) => set({ selectedLabels }),
   labelMatchMode: initialView.labelMatchMode,
@@ -1105,7 +1116,8 @@ useWorkspaceStore.subscribe((state, prev) => {
   const selectionScopeChanged =
     state.projects !== prev.projects ||
     state.searchQuery !== prev.searchQuery ||
-    state.statusFilter !== prev.statusFilter ||
+    state.worktreeFilter !== prev.worktreeFilter ||
+    state.syncFilter !== prev.syncFilter ||
     state.selectedLabels !== prev.selectedLabels ||
     state.labelMatchMode !== prev.labelMatchMode ||
     state.favoritesOnly !== prev.favoritesOnly ||
@@ -1114,7 +1126,8 @@ useWorkspaceStore.subscribe((state, prev) => {
   if (selectionScopeChanged && state.selectedProjectIds.size > 0) {
     const kept = pruneSelectedProjectIds(state.selectedProjectIds, state.projects, {
       searchQuery: state.searchQuery,
-      statusFilter: state.statusFilter,
+      worktreeFilter: state.worktreeFilter,
+      syncFilter: state.syncFilter,
       selectedLabels: state.selectedLabels,
       labelMatchMode: state.labelMatchMode,
       favoritesOnly: state.favoritesOnly,

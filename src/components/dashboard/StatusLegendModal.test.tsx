@@ -32,7 +32,8 @@ beforeEach(() => {
   localStorage.clear();
   useWorkspaceStore.setState({
     projects: [],
-    statusFilter: 'all',
+    worktreeFilter: 'all',
+    syncFilter: 'all',
     dashboardView: 'projects',
   });
 });
@@ -64,23 +65,32 @@ describe('StatusLegendModal', () => {
     const expectedTones = STATUS_LEGEND_GROUPS.flatMap((g) => g.tones);
     expect(expectedTones).toHaveLength(10);
     expect(screen.getByText('已分叉 (Diverged)')).toBeInTheDocument();
-    expect(screen.getByText('需同步 (改动 + 提交差异)')).toBeInTheDocument();
+    expect(screen.getByText('未提交 + 领先/落后')).toBeInTheDocument();
     expect(screen.getByText('待拉取 (Behind)')).toBeInTheDocument();
     expect(screen.getByText('未配置 / 非 Git 仓库')).toBeInTheDocument();
     expect(screen.getByText('1 个')).toBeInTheDocument();
     expect(screen.getByText('2 个')).toBeInTheDocument();
   });
 
-  it('filters projects to the clicked status and closes', () => {
+  it('filters projects to the clicked status dimensions and closes', () => {
     const onClose = vi.fn();
-    useWorkspaceStore.setState({ dashboardView: 'activity', statusFilter: 'all' });
+    useWorkspaceStore.setState({
+      dashboardView: 'activity',
+      worktreeFilter: 'all',
+      syncFilter: 'all',
+    });
 
     render(<StatusLegendModal isOpen onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: /已分叉 \(Diverged\)/ }));
 
-    expect(useWorkspaceStore.getState().statusFilter).toBe('diverged');
+    expect(useWorkspaceStore.getState().worktreeFilter).toBe('all');
+    expect(useWorkspaceStore.getState().syncFilter).toBe('diverged');
     expect(useWorkspaceStore.getState().dashboardView).toBe('projects');
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /未提交 \+ 领先\/落后/ }));
+    expect(useWorkspaceStore.getState().worktreeFilter).toBe('dirty');
+    expect(useWorkspaceStore.getState().syncFilter).toBe('out_of_sync');
   });
 
   it('closes on Escape key and backdrop click', () => {

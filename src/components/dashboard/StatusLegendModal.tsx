@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Palette, Filter, X } from 'lucide-react';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
+import { statusFilterToPair } from '../../lib/dashboardView';
 import {
   STATUS_LEGEND_GROUPS,
   TONE_STYLES,
@@ -18,14 +19,16 @@ interface StatusLegendModalProps {
 
 export function StatusLegendModal({ isOpen, onClose }: StatusLegendModalProps) {
   const { t } = useTranslation(['dashboard', 'common']);
-  const { projects, statusFilter, setStatusFilter, setDashboardView } = useWorkspaceStore(
-    useShallow((s) => ({
-      projects: s.projects,
-      statusFilter: s.statusFilter,
-      setStatusFilter: s.setStatusFilter,
-      setDashboardView: s.setDashboardView,
-    }))
-  );
+  const { projects, worktreeFilter, syncFilter, setStatusFilters, setDashboardView } =
+    useWorkspaceStore(
+      useShallow((s) => ({
+        projects: s.projects,
+        worktreeFilter: s.worktreeFilter,
+        syncFilter: s.syncFilter,
+        setStatusFilters: s.setStatusFilters,
+        setDashboardView: s.setDashboardView,
+      }))
+    );
 
   useEscapeKey(isOpen, onClose);
 
@@ -55,7 +58,8 @@ export function StatusLegendModal({ isOpen, onClose }: StatusLegendModalProps) {
   const totalStates = STATUS_LEGEND_GROUPS.reduce((sum, g) => sum + g.tones.length, 0);
 
   const handleSelectTone = (tone: ProjectCardTone) => {
-    setStatusFilter(tone);
+    const pair = statusFilterToPair(tone);
+    setStatusFilters(pair.worktreeFilter, pair.syncFilter);
     setDashboardView('projects');
     onClose();
   };
@@ -116,7 +120,9 @@ export function StatusLegendModal({ isOpen, onClose }: StatusLegendModalProps) {
                 {section.tones.map((tone) => {
                   const style = TONE_STYLES[tone];
                   const count = toneCounts[tone];
-                  const isActiveFilter = statusFilter === tone;
+                  const pair = statusFilterToPair(tone);
+                  const isActiveFilter =
+                    worktreeFilter === pair.worktreeFilter && syncFilter === pair.syncFilter;
 
                   return (
                     <button

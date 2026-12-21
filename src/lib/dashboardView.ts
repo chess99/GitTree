@@ -7,13 +7,139 @@ export type BoardGroupBy = 'none' | 'label' | 'folder' | 'host';
 export type BoardSortBy = 'favorite' | 'activity' | 'name' | 'dirty' | 'custom';
 export type LabelMatchMode = 'any' | 'all';
 
+export type WorktreeFilter = 'all' | 'clean' | 'dirty';
+export type SyncFilter =
+  | 'all'
+  | 'synced'
+  | 'out_of_sync'
+  | 'needs_push'
+  | 'needs_pull'
+  | 'diverged'
+  | 'ready'
+  | 'local_only'
+  | 'not_configured'
+  | 'error';
+
+export interface StatusFilterPair {
+  worktreeFilter: WorktreeFilter;
+  syncFilter: SyncFilter;
+}
+
 export interface DashboardFilterCriteria {
   searchQuery: string;
-  statusFilter: ProjectStatus | 'all';
+  worktreeFilter?: WorktreeFilter;
+  syncFilter?: SyncFilter;
+  /** Legacy single-status filter supported for backward compatibility in callers/tests. */
+  statusFilter?: ProjectStatus | 'all';
   selectedLabels: string[];
   labelMatchMode?: LabelMatchMode;
   favoritesOnly: boolean;
   showArchived: boolean;
+}
+
+export function statusFilterToPair(statusFilter: ProjectStatus | 'all'): StatusFilterPair {
+  switch (statusFilter) {
+    case 'dirty':
+      return { worktreeFilter: 'dirty', syncFilter: 'all' };
+    case 'needs_sync':
+      return { worktreeFilter: 'dirty', syncFilter: 'out_of_sync' };
+    case 'synced':
+      return { worktreeFilter: 'clean', syncFilter: 'synced' };
+    case 'needs_push':
+    case 'needs_pull':
+    case 'diverged':
+    case 'ready':
+    case 'local_only':
+    case 'not_configured':
+    case 'error':
+      return { worktreeFilter: 'all', syncFilter: statusFilter };
+    case 'all':
+    default:
+      return { worktreeFilter: 'all', syncFilter: 'all' };
+  }
+}
+
+export function resolveStatusFilterPair(criteria: {
+  worktreeFilter?: WorktreeFilter;
+  syncFilter?: SyncFilter;
+  statusFilter?: ProjectStatus | 'all';
+}): StatusFilterPair {
+  const worktree = criteria.worktreeFilter ?? 'all';
+  const sync = criteria.syncFilter ?? 'all';
+  if (worktree !== 'all' || sync !== 'all') {
+    return { worktreeFilter: worktree, syncFilter: sync };
+  }
+  if (criteria.statusFilter !== undefined) {
+    return statusFilterToPair(criteria.statusFilter);
+  }
+  return { worktreeFilter: 'all', syncFilter: 'all' };
+}
+
+function isProjectWorktreeDirty(project: Project): boolean {
+  return (
+    project.projectStatus === 'dirty' ||
+    project.projectStatus === 'needs_sync' ||
+    (project.gitStatus?.uncommittedFiles ?? 0) > 0
+  );
+}
+
+function matchesWorktreeFilter(project: Project, worktreeFilter: WorktreeFilter): boolean {
+  if (worktreeFilter === 'all') return true;
+  if (!canUseGit(project)) return false;
+  const dirty = isProjectWorktreeDirty(project);
+  return worktreeFilter === 'dirty' ? dirty : !dirty;
+}
+
+function matchesSyncFilter(project: Project, syncFilter: SyncFilter): boolean {
+  if (syncFilter === 'all') return true;
+  if (!canUseGit(project)) {
+    const status = isNonRepo(project) ? 'not_configured' : 'error';
+    return syncFilter === status;
+  }
+
+  const git = project.gitStatus;
+  switch (syncFilter) {
+    case 'synced':
+      if (git) {
+        return (
+          git.hasRemote &&
+          Boolean(git.upstream) &&
+          git.unpushedCommits === 0 &&
+          git.behindCommits === 0
+        );
+      }
+      return project.projectStatus === 'synced';
+    case 'needs_push':
+      return project.projectStatus === 'needs_push' || (git?.unpushedCommits ?? 0) > 0;
+    case 'needs_pull':
+      return project.projectStatus === 'needs_pull' || (git?.behindCommits ?? 0) > 0;
+    case 'diverged':
+      return (
+        project.projectStatus === 'diverged' ||
+        ((git?.unpushedCommits ?? 0) > 0 && (git?.behindCommits ?? 0) > 0)
+      );
+    case 'out_of_sync':
+      return (
+        project.projectStatus === 'needs_sync' ||
+        project.projectStatus === 'needs_push' ||
+        project.projectStatus === 'needs_pull' ||
+        project.projectStatus === 'diverged' ||
+        (git?.unpushedCommits ?? 0) > 0 ||
+        (git?.behindCommits ?? 0) > 0
+      );
+    case 'ready':
+      if (git) {
+        return git.hasRemote && !git.upstream;
+      }
+      return project.projectStatus === 'ready';
+    case 'local_only':
+      return project.projectStatus === 'local_only' || git?.hasRemote === false;
+    case 'not_configured':
+    case 'error':
+      return false;
+    default:
+      return true;
+  }
 }
 
 /** Apply active dashboard search, status, label, favorite, and archive filters consistently. */
@@ -23,12 +149,13 @@ export function filterProjects(
 ): Project[] {
   const {
     searchQuery,
-    statusFilter,
     selectedLabels,
     labelMatchMode = 'any',
     favoritesOnly,
     showArchived,
   } = criteria;
+  const { worktreeFilter, syncFilter } = resolveStatusFilterPair(criteria);
+
   return projects.filter((p) => {
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -42,23 +169,8 @@ export function filterProjects(
       }
     }
 
-    if (statusFilter !== 'all') {
-      if (!canUseGit(p)) {
-        const status = isNonRepo(p) ? 'not_configured' : 'error';
-        if (statusFilter !== status) return false;
-      } else if (statusFilter === 'dirty') {
-        const hasDirty =
-          p.projectStatus === 'dirty' ||
-          p.projectStatus === 'needs_sync' ||
-          (p.gitStatus?.uncommittedFiles ?? 0) > 0;
-        if (!hasDirty) return false;
-      } else if (statusFilter === 'local_only') {
-        const isLocal = p.projectStatus === 'local_only' || p.gitStatus?.hasRemote === false;
-        if (!isLocal) return false;
-      } else if (p.projectStatus !== statusFilter) {
-        return false;
-      }
-    }
+    if (!matchesWorktreeFilter(p, worktreeFilter)) return false;
+    if (!matchesSyncFilter(p, syncFilter)) return false;
 
     if (favoritesOnly && !p.favorite) return false;
     if (!showArchived && p.archived) return false;
@@ -92,7 +204,20 @@ export function pruneSelectedProjectIds(
 
 export type DashboardSubView = 'projects' | 'activity';
 
-const STATUS_FILTERS = new Set<ProjectStatus>([
+const WORKTREE_FILTERS = new Set<WorktreeFilter>(['all', 'clean', 'dirty']);
+const SYNC_FILTERS = new Set<SyncFilter>([
+  'all',
+  'synced',
+  'out_of_sync',
+  'needs_push',
+  'needs_pull',
+  'diverged',
+  'ready',
+  'local_only',
+  'not_configured',
+  'error',
+]);
+const LEGACY_STATUS_FILTERS = new Set<ProjectStatus>([
   'not_configured',
   'local_only',
   'ready',
@@ -110,7 +235,8 @@ export interface DashboardViewPreference {
   layout: BoardLayout;
   groupBy: BoardGroupBy;
   sortBy: BoardSortBy;
-  statusFilter: ProjectStatus | 'all';
+  worktreeFilter: WorktreeFilter;
+  syncFilter: SyncFilter;
   selectedLabels: string[];
   labelMatchMode: LabelMatchMode;
   favoritesOnly: boolean;
@@ -127,7 +253,8 @@ export const DEFAULT_VIEW_PREF: DashboardViewPreference = {
   layout: 'grid',
   groupBy: 'none',
   sortBy: 'favorite',
-  statusFilter: 'all',
+  worktreeFilter: 'all',
+  syncFilter: 'all',
   selectedLabels: [],
   labelMatchMode: 'any',
   favoritesOnly: false,
@@ -136,12 +263,23 @@ export const DEFAULT_VIEW_PREF: DashboardViewPreference = {
   dashboardView: 'projects',
 };
 
-function readStatusFilter(value: unknown): ProjectStatus | 'all' {
-  if (value === 'all') return 'all';
-  if (typeof value === 'string' && STATUS_FILTERS.has(value as ProjectStatus)) {
-    return value as ProjectStatus;
+function readPersistedStatusFilters(parsed: Record<string, unknown>): StatusFilterPair {
+  const hasExplicitNew =
+    typeof parsed.worktreeFilter === 'string' || typeof parsed.syncFilter === 'string';
+  if (hasExplicitNew) {
+    const worktreeFilter = WORKTREE_FILTERS.has(parsed.worktreeFilter as WorktreeFilter)
+      ? (parsed.worktreeFilter as WorktreeFilter)
+      : 'all';
+    const syncFilter = SYNC_FILTERS.has(parsed.syncFilter as SyncFilter)
+      ? (parsed.syncFilter as SyncFilter)
+      : 'all';
+    return { worktreeFilter, syncFilter };
   }
-  return 'all';
+
+  if (typeof parsed.statusFilter === 'string' && LEGACY_STATUS_FILTERS.has(parsed.statusFilter as ProjectStatus)) {
+    return statusFilterToPair(parsed.statusFilter as ProjectStatus);
+  }
+  return { worktreeFilter: 'all', syncFilter: 'all' };
 }
 
 function readLabelList(value: unknown): string[] {
@@ -164,17 +302,19 @@ export function readDashboardView(): DashboardViewPreference {
   try {
     const raw = localStorage.getItem(DASHBOARD_VIEW_KEY);
     if (!raw) return DEFAULT_VIEW_PREF;
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const { worktreeFilter, syncFilter } = readPersistedStatusFilters(parsed);
     return {
       density: parsed.density === 'detail' ? 'detail' : 'simple',
       layout: parsed.layout === 'list' ? 'list' : 'grid',
-      groupBy: ['none', 'label', 'folder', 'host'].includes(parsed.groupBy)
-        ? parsed.groupBy
+      groupBy: ['none', 'label', 'folder', 'host'].includes(parsed.groupBy as string)
+        ? (parsed.groupBy as BoardGroupBy)
         : 'none',
-      sortBy: ['favorite', 'activity', 'name', 'dirty', 'custom'].includes(parsed.sortBy)
-        ? parsed.sortBy
+      sortBy: ['favorite', 'activity', 'name', 'dirty', 'custom'].includes(parsed.sortBy as string)
+        ? (parsed.sortBy as BoardSortBy)
         : 'favorite',
-      statusFilter: readStatusFilter(parsed.statusFilter),
+      worktreeFilter,
+      syncFilter,
       selectedLabels: readLabelList(parsed.selectedLabels),
       labelMatchMode: parsed.labelMatchMode === 'all' ? 'all' : 'any',
       favoritesOnly: parsed.favoritesOnly === true,

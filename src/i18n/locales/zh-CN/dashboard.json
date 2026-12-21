@@ -34,14 +34,25 @@
   },
   "toolbar": {
     "searchPlaceholder": "按项目名、路径、分支或远程地址搜索... ({{mod}}F)",
+    "statusFilterTitle": "按状态筛选",
+    "clearStatusFilter": "清空状态筛选",
+    "resetStatusFilter": "重置",
+    "worktreeLabel": "工作区状态",
+    "worktree": {
+      "all": "全部",
+      "clean": "干净",
+      "dirty": "有未提交改动"
+    },
+    "syncLabel": "同步与仓库状态",
     "status": {
       "all": "全部状态",
       "dirty": "有未提交改动",
+      "outOfSync": "有提交差异 (Ahead/Behind)",
       "needsPush": "待推送 (Ahead)",
       "needsPull": "待拉取 (Behind)",
-      "needsSync": "需同步 (修改+提交)",
+      "needsSync": "未提交 + 领先/落后",
       "diverged": "已分叉 (Diverged)",
-      "synced": "已同步 (干净)",
+      "synced": "已同步",
       "ready": "已配置 (未关联上游)",
       "localOnly": "仅本地仓库",
       "notConfigured": "未配置 / 非 Git 仓库",
@@ -343,7 +354,7 @@
     "title": "卡片状态颜色说明",
     "subtitle": "卡片左侧色条与底部「分支圆点」共同指示仓库当前的 Git 状态",
     "repoCount": "{{count}} 个",
-    "filterHint": "点击任意状态即可按该状态筛选项目",
+    "filterHint": "点击任意状态即可按对应维度筛选项目",
     "totalStates": "共 {{count}} 种状态",
     "groups": {
       "attention": "需要处理或状态异常",
@@ -361,9 +372,9 @@
         "description": "本地既有待推送提交，同时又落后于远端上游提交，需先合并或变基同步"
       },
       "needs_sync": {
-        "title": "需同步 (改动 + 提交差异)",
+        "title": "未提交 + 领先/落后",
         "color": "橙色",
-        "description": "工作区有未提交改动，且同时存在领先或落后远端的提交"
+        "description": "工作区有未提交改动，且同时存在领先或落后远端的提交（在筛选栏按“待推送 / 待拉取 / 有未提交改动”筛选时也会包含此类仓库）"
       },
       "needs_pull": {
         "title": "待拉取 (Behind)",

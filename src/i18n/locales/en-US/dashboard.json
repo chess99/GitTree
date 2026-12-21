@@ -34,14 +34,25 @@
   },
   "toolbar": {
     "searchPlaceholder": "Search projects by name, path, branch, or remote... ({{mod}}F)",
+    "statusFilterTitle": "Filter by Status",
+    "clearStatusFilter": "Clear status filter",
+    "resetStatusFilter": "Reset",
+    "worktreeLabel": "Worktree",
+    "worktree": {
+      "all": "All",
+      "clean": "Clean",
+      "dirty": "Dirty"
+    },
+    "syncLabel": "Sync & Repository",
     "status": {
       "all": "All Status",
       "dirty": "Dirty (Uncommitted)",
+      "outOfSync": "Out of Sync (Ahead/Behind)",
       "needsPush": "Needs Push (Ahead)",
       "needsPull": "Needs Pull (Behind)",
-      "needsSync": "Needs Sync",
+      "needsSync": "Dirty + Ahead/Behind",
       "diverged": "Diverged",
-      "synced": "Synced (Clean)",
+      "synced": "Synced",
       "ready": "Ready (No Upstream)",
       "localOnly": "Local Only",
       "notConfigured": "Not Configured / Not a Git Repo",
@@ -343,7 +354,7 @@
     "title": "Card Status Color Legend",
     "subtitle": "Both the card's left border bar and branch dot represent the repository's Git status",
     "repoCount": "{{count}}",
-    "filterHint": "Click any status to filter repositories",
+    "filterHint": "Click any status to filter projects along that dimension",
     "totalStates": "{{count}} states",
     "groups": {
       "attention": "Action Needed & Alerts",
@@ -361,9 +372,9 @@
         "description": "Local branch is both ahead and behind its remote upstream; merge or rebase required"
       },
       "needs_sync": {
-        "title": "Needs Sync (Dirty + Commit Diff)",
+        "title": "Dirty + Ahead/Behind",
         "color": "Orange",
-        "description": "Working tree has uncommitted changes alongside ahead or behind commits"
+        "description": "Working tree has uncommitted changes alongside ahead or behind commits (also included when filtering by Dirty, Needs Push, or Needs Pull)"
       },
       "needs_pull": {
         "title": "Needs Pull (Behind)",

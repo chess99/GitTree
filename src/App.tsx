@@ -286,7 +286,8 @@ export default function App() {
         const wsState = useWorkspaceStore.getState();
         const visibleIds = filterProjects(wsState.projects, {
           searchQuery: wsState.searchQuery,
-          statusFilter: wsState.statusFilter,
+          worktreeFilter: wsState.worktreeFilter,
+          syncFilter: wsState.syncFilter,
           selectedLabels: wsState.selectedLabels,
           labelMatchMode: wsState.labelMatchMode,
           favoritesOnly: wsState.favoritesOnly,

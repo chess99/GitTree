@@ -9,6 +9,7 @@ import {
   readWorkspaceSession,
   reconcileRepoTabs,
   sortProjects,
+  statusFilterToPair,
   submoduleTabTarget,
   writeDashboardView,
   writeWorkspaceSession,
@@ -35,7 +36,8 @@ function project(overrides: Partial<Project> & Pick<Project, 'id' | 'name'>): Pr
 
 const openCriteria: DashboardFilterCriteria = {
   searchQuery: '',
-  statusFilter: 'all',
+  worktreeFilter: 'all',
+  syncFilter: 'all',
   selectedLabels: [],
   favoritesOnly: false,
   showArchived: true,
@@ -103,6 +105,79 @@ describe('filterProjects', () => {
     expect(ids).toEqual(['a', 'd']);
   });
 
+  it('matches needs_push, needs_pull, and out_of_sync across needs_sync and diverged states', () => {
+    const extra = [
+      ...projects,
+      project({
+        id: 'push-clean',
+        name: 'PushClean',
+        projectStatus: 'needs_push',
+        gitStatus: { ...projects[0].gitStatus!, uncommittedFiles: 0, unpushedCommits: 3, behindCommits: 0 },
+      }),
+      project({
+        id: 'push-dirty',
+        name: 'PushDirty',
+        projectStatus: 'needs_sync',
+        gitStatus: { ...projects[0].gitStatus!, uncommittedFiles: 1, unpushedCommits: 3, behindCommits: 0 },
+      }),
+      project({
+        id: 'pull-clean',
+        name: 'PullClean',
+        projectStatus: 'needs_pull',
+        gitStatus: { ...projects[0].gitStatus!, uncommittedFiles: 0, unpushedCommits: 0, behindCommits: 2 },
+      }),
+      project({
+        id: 'pull-dirty',
+        name: 'PullDirty',
+        projectStatus: 'needs_sync',
+        gitStatus: { ...projects[0].gitStatus!, uncommittedFiles: 2, unpushedCommits: 0, behindCommits: 2 },
+      }),
+      project({
+        id: 'div-clean',
+        name: 'DivClean',
+        projectStatus: 'diverged',
+        gitStatus: { ...projects[0].gitStatus!, uncommittedFiles: 0, unpushedCommits: 1, behindCommits: 2 },
+      }),
+    ];
+
+    expect(
+      filterProjects(extra, { ...openCriteria, syncFilter: 'needs_push' }).map((p) => p.id)
+    ).toEqual(['d', 'push-clean', 'push-dirty', 'div-clean']);
+
+    expect(
+      filterProjects(extra, { ...openCriteria, syncFilter: 'needs_pull' }).map((p) => p.id)
+    ).toEqual(['d', 'pull-clean', 'pull-dirty', 'div-clean']);
+
+    expect(
+      filterProjects(extra, { ...openCriteria, syncFilter: 'out_of_sync' }).map((p) => p.id)
+    ).toEqual(['d', 'push-clean', 'push-dirty', 'pull-clean', 'pull-dirty', 'div-clean']);
+
+    // Orthogonal combinations: dirty + behind / clean + ahead / dirty + synced
+    expect(
+      filterProjects(extra, {
+        ...openCriteria,
+        worktreeFilter: 'dirty',
+        syncFilter: 'needs_pull',
+      }).map((p) => p.id)
+    ).toEqual(['d', 'pull-dirty']);
+
+    expect(
+      filterProjects(extra, {
+        ...openCriteria,
+        worktreeFilter: 'clean',
+        syncFilter: 'needs_push',
+      }).map((p) => p.id)
+    ).toEqual(['push-clean', 'div-clean']);
+
+    expect(
+      filterProjects(extra, {
+        ...openCriteria,
+        worktreeFilter: 'dirty',
+        syncFilter: 'synced',
+      }).map((p) => p.id)
+    ).toEqual(['a']);
+  });
+
   it('requires an explicit local status or a valid repository with no remote', () => {
     const local = project({
       id: 'local',
@@ -127,6 +202,12 @@ describe('filterProjects', () => {
     expect(byStatus('local_only')).toEqual([]);
     expect(byStatus('not_configured')).toEqual([folder]);
     expect(byStatus('error')).toEqual([failed]);
+    expect(
+      filterProjects(list, { ...openCriteria, worktreeFilter: 'clean' })
+    ).toEqual([unknown]);
+    expect(
+      filterProjects(list, { ...openCriteria, worktreeFilter: 'dirty' })
+    ).toEqual([]);
     expect(pruneSelectedProjectIds(['folder', 'failed'], list, openCriteria)).toEqual([]);
   });
 
@@ -183,27 +264,50 @@ describe('readDashboardView', () => {
     localStorage.clear();
   });
 
-  it('rejects unknown values and caps stored labels and search text', () => {
-    writeDashboardView({
-      density: 'detail',
-      layout: 'list',
-      groupBy: 'label',
-      sortBy: 'name',
-      statusFilter: 'not-a-status' as ProjectStatus,
-      selectedLabels: ['A', 'a', ...Array.from({ length: 50 }, (_, i) => `L${i}`)],
-      labelMatchMode: 'all',
-      favoritesOnly: true,
-      showArchived: false,
-      searchQuery: 'x'.repeat(250),
-      dashboardView: 'projects',
-    });
+  it('rejects unknown values, migrates legacy statusFilter, and caps stored labels and search text', () => {
+    localStorage.setItem(
+      'gittree.dashboard.view',
+      JSON.stringify({
+        density: 'detail',
+        layout: 'list',
+        groupBy: 'label',
+        sortBy: 'name',
+        statusFilter: 'not-a-status',
+        selectedLabels: ['A', 'a', ...Array.from({ length: 50 }, (_, i) => `L${i}`)],
+        labelMatchMode: 'all',
+        favoritesOnly: true,
+        showArchived: false,
+        searchQuery: 'x'.repeat(250),
+        dashboardView: 'projects',
+      })
+    );
     const stored = readDashboardView();
-    expect(stored.statusFilter).toBe('all');
+    expect(stored.worktreeFilter).toBe('all');
+    expect(stored.syncFilter).toBe('all');
     expect(stored.selectedLabels).toHaveLength(40);
     expect(stored.selectedLabels[0]).toBe('A');
     expect(stored.labelMatchMode).toBe('all');
     expect(stored.searchQuery).toHaveLength(200);
     expect(stored.favoritesOnly).toBe(true);
+
+    localStorage.setItem(
+      'gittree.dashboard.view',
+      JSON.stringify({ statusFilter: 'needs_sync' })
+    );
+    expect(readDashboardView().worktreeFilter).toBe('dirty');
+    expect(readDashboardView().syncFilter).toBe('out_of_sync');
+    expect(statusFilterToPair('needs_push')).toEqual({
+      worktreeFilter: 'all',
+      syncFilter: 'needs_push',
+    });
+
+    writeDashboardView({
+      ...DEFAULT_VIEW_PREF,
+      worktreeFilter: 'dirty',
+      syncFilter: 'needs_pull',
+    });
+    expect(readDashboardView().worktreeFilter).toBe('dirty');
+    expect(readDashboardView().syncFilter).toBe('needs_pull');
 
     localStorage.setItem('gittree.dashboard.view', '{');
     expect(readDashboardView().density).toBe('simple');

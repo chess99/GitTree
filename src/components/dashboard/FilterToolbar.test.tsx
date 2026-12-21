@@ -38,7 +38,8 @@ beforeEach(() => {
     selectedLabels: [],
     labelMatchMode: 'any',
     searchQuery: '',
-    statusFilter: 'all',
+    worktreeFilter: 'all',
+    syncFilter: 'all',
     favoritesOnly: false,
     showArchived: false,
   });
@@ -83,5 +84,27 @@ describe('FilterToolbar label filtering', () => {
 
     fireEvent.click(allLabelsTab);
     expect(useWorkspaceStore.getState().selectedLabels).toEqual([]);
+  });
+
+  it('supports orthogonal worktree and sync status filtering and inline clearing', () => {
+    render(<FilterToolbar filteredCount={3} totalCount={3} />);
+
+    // Open status dropdown
+    fireEvent.click(screen.getByRole('button', { name: '按状态筛选' }));
+
+    // Select Dirty worktree + Behind sync status
+    fireEvent.click(screen.getByRole('button', { name: '有未提交改动' }));
+    fireEvent.click(screen.getByRole('button', { name: /待拉取 \(Behind\)/ }));
+
+    expect(useWorkspaceStore.getState().worktreeFilter).toBe('dirty');
+    expect(useWorkspaceStore.getState().syncFilter).toBe('needs_pull');
+    expect(screen.getByRole('button', { name: '按状态筛选' })).toHaveTextContent(
+      '有未提交改动 · 待拉取 (Behind)'
+    );
+
+    // Inline clear button resets both dimensions
+    fireEvent.click(screen.getByRole('button', { name: '清空状态筛选' }));
+    expect(useWorkspaceStore.getState().worktreeFilter).toBe('all');
+    expect(useWorkspaceStore.getState().syncFilter).toBe('all');
   });
 });

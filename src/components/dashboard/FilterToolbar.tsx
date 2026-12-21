@@ -3,9 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { labelCatalog, labelColorClass } from '../../lib/labels';
+import { TONE_STYLES } from '../../lib/projectStatus';
+import {
+  filterProjects,
+  type BoardGroupBy,
+  type BoardSortBy,
+  type SyncFilter,
+  type WorktreeFilter,
+} from '../../lib/dashboardView';
 import { Tooltip } from '../common/Tooltip';
-import type { BoardGroupBy, BoardSortBy } from '../../lib/dashboardView';
-import type { ProjectStatus } from '../../types';
 import {
   Search,
   Filter,
@@ -25,6 +31,39 @@ import {
 
 const IS_MAC = navigator.userAgent.includes('Mac');
 const MOD = IS_MAC ? '⌘' : 'Ctrl+';
+
+const SYNC_OPTIONS = [
+  { value: 'all', labelKey: 'toolbar.status.all', dotClass: undefined },
+  { value: 'synced', labelKey: 'toolbar.status.synced', dotClass: TONE_STYLES.synced.dotClass },
+  {
+    value: 'out_of_sync',
+    labelKey: 'toolbar.status.outOfSync',
+    dotClass: 'bg-amber-500 dark:bg-amber-400',
+  },
+  {
+    value: 'needs_push',
+    labelKey: 'toolbar.status.needsPush',
+    dotClass: TONE_STYLES.needs_push.dotClass,
+  },
+  {
+    value: 'needs_pull',
+    labelKey: 'toolbar.status.needsPull',
+    dotClass: TONE_STYLES.needs_pull.dotClass,
+  },
+  { value: 'diverged', labelKey: 'toolbar.status.diverged', dotClass: TONE_STYLES.diverged.dotClass },
+  { value: 'ready', labelKey: 'toolbar.status.ready', dotClass: TONE_STYLES.ready.dotClass },
+  {
+    value: 'local_only',
+    labelKey: 'toolbar.status.localOnly',
+    dotClass: TONE_STYLES.local_only.dotClass,
+  },
+  {
+    value: 'not_configured',
+    labelKey: 'toolbar.status.notConfigured',
+    dotClass: TONE_STYLES.not_configured.dotClass,
+  },
+  { value: 'error', labelKey: 'toolbar.status.error', dotClass: TONE_STYLES.error.dotClass },
+] as const satisfies ReadonlyArray<{ value: SyncFilter; labelKey: string; dotClass?: string }>;
 
 interface FilterToolbarProps {
   filteredCount: number;
@@ -46,8 +85,11 @@ export function FilterToolbar({
     setDashboardView,
     searchQuery,
     setSearchQuery,
-    statusFilter,
-    setStatusFilter,
+    worktreeFilter,
+    setWorktreeFilter,
+    syncFilter,
+    setSyncFilter,
+    resetStatusFilters,
     selectedLabels,
     setSelectedLabels,
     labelMatchMode,
@@ -71,8 +113,11 @@ export function FilterToolbar({
       setDashboardView: s.setDashboardView,
       searchQuery: s.searchQuery,
       setSearchQuery: s.setSearchQuery,
-      statusFilter: s.statusFilter,
-      setStatusFilter: s.setStatusFilter,
+      worktreeFilter: s.worktreeFilter,
+      setWorktreeFilter: s.setWorktreeFilter,
+      syncFilter: s.syncFilter,
+      setSyncFilter: s.setSyncFilter,
+      resetStatusFilters: s.resetStatusFilters,
       selectedLabels: s.selectedLabels,
       setSelectedLabels: s.setSelectedLabels,
       labelMatchMode: s.labelMatchMode,
@@ -92,7 +137,9 @@ export function FilterToolbar({
     }))
   );
 
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
   const [labelDropdownOpen, setLabelDropdownOpen] = useState(false);
+  const statusDropdownRef = useRef<HTMLDivElement>(null);
   const labelDropdownRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -101,13 +148,57 @@ export function FilterToolbar({
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
+      if (statusDropdownRef.current && !statusDropdownRef.current.contains(e.target as Node)) {
+        setStatusDropdownOpen(false);
+      }
       if (labelDropdownRef.current && !labelDropdownRef.current.contains(e.target as Node)) {
         setLabelDropdownOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setStatusDropdownOpen(false);
+        setLabelDropdownOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
+
+  const isStatusActive = worktreeFilter !== 'all' || syncFilter !== 'all';
+
+  const statusSummary = useMemo(() => {
+    const worktreeText = t(`toolbar.worktree.${worktreeFilter}`);
+    const syncOption = SYNC_OPTIONS.find((o) => o.value === syncFilter);
+    const syncText = syncOption ? t(syncOption.labelKey) : t('toolbar.status.all');
+    if (worktreeFilter === 'all' && syncFilter === 'all') return t('toolbar.status.all');
+    if (worktreeFilter !== 'all' && syncFilter === 'all') return worktreeText;
+    if (worktreeFilter === 'all' && syncFilter !== 'all') return syncText;
+    return `${worktreeText} · ${syncText}`;
+  }, [worktreeFilter, syncFilter, t]);
+
+  const syncOptionCounts = useMemo(() => {
+    if (!statusDropdownOpen) return null;
+    const map = new Map<SyncFilter, number>();
+    for (const opt of SYNC_OPTIONS) {
+      map.set(
+        opt.value,
+        filterProjects(projects, {
+          searchQuery: '',
+          worktreeFilter,
+          syncFilter: opt.value,
+          selectedLabels: [],
+          favoritesOnly: false,
+          showArchived,
+        }).length
+      );
+    }
+    return map;
+  }, [statusDropdownOpen, projects, worktreeFilter, showArchived]);
 
   const toggleLabel = (labelName: string) => {
     if (selectedLabels.some((l) => l.toLowerCase() === labelName.toLowerCase())) {
@@ -210,27 +301,124 @@ export function FilterToolbar({
           )}
         </div>
 
-        {/* Status Filter */}
-        <div className="relative">
-          <Filter className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as ProjectStatus | 'all')}
-            className="h-8 pl-7 pr-6 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md text-gray-800 dark:text-gray-200 appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-teal-500"
+        {/* Orthogonal Status Filter Dropdown (Worktree x Sync) */}
+        <div className="relative" ref={statusDropdownRef}>
+          <div
+            className={`inline-flex items-center h-8 rounded-md border overflow-hidden transition-colors ${
+              isStatusActive
+                ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-800 dark:text-teal-300'
+                : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-750'
+            }`}
           >
-            <option value="all">{t('toolbar.status.all')}</option>
-            <option value="dirty">{t('toolbar.status.dirty')}</option>
-            <option value="needs_push">{t('toolbar.status.needsPush')}</option>
-            <option value="needs_pull">{t('toolbar.status.needsPull')}</option>
-            <option value="needs_sync">{t('toolbar.status.needsSync')}</option>
-            <option value="diverged">{t('toolbar.status.diverged')}</option>
-            <option value="synced">{t('toolbar.status.synced')}</option>
-            <option value="ready">{t('toolbar.status.ready')}</option>
-            <option value="local_only">{t('toolbar.status.localOnly')}</option>
-            <option value="not_configured">{t('toolbar.status.notConfigured')}</option>
-            <option value="error">{t('toolbar.status.error')}</option>
-          </select>
-          <ChevronDown className="w-3.5 h-3.5 absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            <button
+              type="button"
+              aria-expanded={statusDropdownOpen}
+              aria-label={t('toolbar.statusFilterTitle')}
+              onClick={() => setStatusDropdownOpen((open) => !open)}
+              className="h-full px-2 flex items-center gap-1.5 text-xs whitespace-nowrap max-w-[230px]"
+            >
+              <Filter className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{statusSummary}</span>
+              <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
+            </button>
+            {isStatusActive && (
+              <Tooltip content={t('toolbar.clearStatusFilter')} placement="bottom" className="h-full">
+                <button
+                  type="button"
+                  onClick={resetStatusFilters}
+                  aria-label={t('toolbar.clearStatusFilter')}
+                  className="h-full px-1.5 flex items-center justify-center border-l border-teal-200 dark:border-teal-800/80 text-teal-700 dark:text-teal-300 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+
+          {statusDropdownOpen && (
+            <div className="absolute left-0 mt-1 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-30 flex flex-col max-h-96 overflow-hidden">
+              <div className="shrink-0 px-3 py-2 border-b border-gray-100 dark:border-gray-700/80 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  {t('toolbar.statusFilterTitle')}
+                </span>
+                {isStatusActive && (
+                  <button
+                    type="button"
+                    onClick={resetStatusFilters}
+                    className="text-[11px] font-medium text-teal-600 dark:text-teal-400 hover:underline"
+                  >
+                    {t('toolbar.resetStatusFilter')}
+                  </button>
+                )}
+              </div>
+
+              {/* Section 1: Worktree State */}
+              <div className="shrink-0 px-3 py-2 border-b border-gray-100 dark:border-gray-700/80 space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                  {t('toolbar.worktreeLabel')}
+                </div>
+                <div
+                  className="grid grid-cols-3 gap-1 rounded-md bg-gray-100 dark:bg-gray-900/70 p-0.5 border border-gray-200 dark:border-gray-700 text-[11px]"
+                  role="group"
+                  aria-label={t('toolbar.worktreeLabel')}
+                >
+                  {(['all', 'clean', 'dirty'] as const satisfies readonly WorktreeFilter[]).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      aria-pressed={worktreeFilter === opt}
+                      onClick={() => setWorktreeFilter(opt)}
+                      className={`px-2 py-1 rounded text-center truncate transition-colors ${
+                        worktreeFilter === opt
+                          ? 'bg-white dark:bg-gray-800 text-teal-700 dark:text-teal-300 font-semibold shadow-2xs'
+                          : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                      }`}
+                    >
+                      {t(`toolbar.worktree.${opt}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Section 2: Sync & Repository State */}
+              <div className="flex-1 overflow-y-auto py-1">
+                <div className="px-3 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                  {t('toolbar.syncLabel')}
+                </div>
+                {SYNC_OPTIONS.map((opt) => {
+                  const isSelected = syncFilter === opt.value;
+                  const count = syncOptionCounts?.get(opt.value) ?? 0;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => setSyncFilter(opt.value)}
+                      className={`w-full px-3 py-1.5 flex items-center justify-between text-xs transition-colors ${
+                        isSelected
+                          ? 'bg-teal-50/80 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 font-semibold'
+                          : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="w-3.5 h-3.5 flex items-center justify-center shrink-0">
+                          {isSelected ? (
+                            <Check className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                          ) : opt.dotClass ? (
+                            <span className={`w-2 h-2 rounded-full ${opt.dotClass}`} />
+                          ) : null}
+                        </span>
+                        <span className="truncate">{t(opt.labelKey)}</span>
+                      </span>
+                      <span className="text-gray-400 font-mono text-[10px] shrink-0 ml-2 tabular-nums">
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Labels Filter Dropdown + Inline Clear Button */}
