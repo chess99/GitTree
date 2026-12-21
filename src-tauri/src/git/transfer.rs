@@ -232,7 +232,6 @@ impl From<Transfer> for Execution {
 mod tests {
     use super::*;
     use crate::git::{push_check::Target, GitCli};
-    use std::process::Stdio;
 
     fn channel() -> Progress {
         Channel::new(|_| Ok(()))
@@ -271,6 +270,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cancel_closes_helper_pipes_and_reaps_process() {
+        use std::process::Stdio;
+
         let dir = tempfile::tempdir().unwrap();
         let task = Transfer::reserve(dir.path(), channel()).unwrap();
         let id = task.progress.id();

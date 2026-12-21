@@ -9,6 +9,7 @@ import {
   recheck,
   runTransfer,
   useTransferStore,
+  type Transfer,
 } from './useTransferStore';
 
 vi.mock('@tauri-apps/api/core', () => {
@@ -56,7 +57,26 @@ describe('Git transfers', () => {
     expect(parseProgress('unknown message')).toEqual({});
   });
 
-  it('does not terminate a long upload, isolates tasks and cancels only the selected command', async () => {
+  it('measures inactivity from dispatch and the last progress event, excluding queue time', () => {
+    const task: Transfer = {
+      id: 1,
+      path: '/demo',
+      operation: 'push',
+      status: 'running',
+      phase: 'starting',
+      started: 1_000,
+      lastActivity: 6_000,
+      lines: [],
+    };
+    expect(isIdle(task, 35_999, 30)).toBe(false);
+    expect(isIdle(task, 36_000, 30)).toBe(true);
+
+    const uploading = { ...task, lastActivity: 40_000, lines: ['Writing objects: 10%'] };
+    expect(isIdle(uploading, 159_999, 30)).toBe(false);
+    expect(isIdle(uploading, 160_000, 30)).toBe(true);
+  });
+
+  it('isolates tasks and cancels only the selected command', async () => {
     let finish!: (r: unknown) => void;
     mocked.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -64,13 +84,11 @@ describe('Git transfers', () => {
       })
     );
     const running = runTransfer('push', args);
-    const { id, channelId, started } = tasks()[0];
-    expect(isIdle(tasks()[0], started + 30_000, 30)).toBe(true);
+    const { id, channelId } = tasks()[0];
     const { progress } = mocked.mock.calls[0][1] as { progress: { onmessage: (line: string) => void } };
     for (let i = 0; i < 100; i++) progress.onmessage('Counting objects: ' + i + '%');
     expect(tasks()[0].lines).toHaveLength(80);
-    expect(isIdle(tasks()[0], started + 60_000, 30)).toBe(false);
-    expect(isIdle(tasks()[0], started + 121_000, 30)).toBe(true);
+    expect(isIdle(tasks()[0], tasks()[0].lastActivity + 120_000, 30)).toBe(true);
     keepWaiting(id);
     expect(isIdle(tasks()[0], Date.now(), 30)).toBe(false);
     await expect(runTransfer('pull', args)).rejects.toThrow();
