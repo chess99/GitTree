@@ -86,6 +86,7 @@ While SourceTree pioneered visual single-repo Git workflows, juggling dozens of 
 - **Smart Filtering, Sorting & Grouping**: Filter by status, multi-select custom labels, favorites, or archived state; sort by custom drag-order, favorites, latest activity, name, or dirty count; switch **Detail / Simple** density and **Grid / List** layout; and group by **Label**, **Parent Folder**, or **Remote Host** (`GitHub`, `Gitee`, `GitLab`, `Custom`, `Local`).
 - **Workspace Auto-Discovery**: Recursive directory scanner (pruning `node_modules`, `target`, `dist`, linked worktrees, and nested `.git`), optional startup auto-scan, and direct `git clone` support.
 - **Bulk Action Dock**: Select multiple repositories to run batch `Fetch`, `Pull` (Fast-Forward Only by default, or Rebase when that pull preference is on), or `Push` (automatically skipping dirty repos on push) with itemized success/failure feedback.
+- **Git tasks**. Open the task menu in the tab bar to monitor pushes, pulls, fetches, clones and submodule transfers. If Git goes quiet, you can keep waiting or cancel. After an interrupted single-branch push, GitTree checks the remote commit when the target is unambiguous. Use **Check again** to verify without pushing again.
 
 ### 2. Multi-Tab Single-Repository Workspace
 - **Persistent Browser-Style Tabs**: Fixed Home tab + independent repository, worktree, or submodule tabs (`⌘1~9` to switch, `⌘W` to close, right-click context menu to pin or bulk-close) preserving each workspace's view mode, commit draft, and diff selection.

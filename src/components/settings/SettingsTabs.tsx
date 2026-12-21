@@ -375,7 +375,7 @@ export function GitSyncTab({ draft, updateDraft }: TabProps) {
         </SettingsField>
       </div>
 
-      <SettingsField label={t('gitTimeout')}>
+      <SettingsField label={t('gitTimeout')} description={t('gitTimeoutHint')}>
         <select
           value={draft.gitCommandTimeoutSecs}
           onChange={(e) => updateDraft('gitCommandTimeoutSecs', Number(e.target.value))}

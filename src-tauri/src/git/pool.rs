@@ -26,7 +26,9 @@ impl GitPool {
     async fn check_project(mut project: Project, fetch: Option<(bool, Duration)>) -> Project {
         let path = PathBuf::from(&project.local_path);
         let result = tokio::task::spawn_blocking(move || {
-            if let Some((prune, timeout)) = fetch {
+            if let Some((prune, timeout)) =
+                fetch.filter(|_| !super::transfer::Transfer::active(&path))
+            {
                 let remotes = GitReader::get_remotes(&path).unwrap_or_default();
                 if let Some(remote) = remotes.first() {
                     let _ = GitCli::fetch_with_options(&path, &remote.name, prune, timeout);

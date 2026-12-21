@@ -1,5 +1,9 @@
 use crate::git::cli::{sanitize_recorded_text, GitCallRecord};
 use crate::git::{graph::GraphNode, GitCli, GitGraph, GitInsights, GitPool, GitReader};
+use crate::git::{
+    push_check::{PushResult, Target},
+    transfer::{Progress, Transfer},
+};
 use crate::importer::SourceTreeImporter;
 use crate::models::{
     normalize_labels, AppSettings, BisectStateInfo, BranchInfo, CommitFileChange, CommitInfo,
@@ -375,6 +379,7 @@ pub async fn import_sourcetree_projects(
 
 #[tauri::command]
 pub async fn git_clone(
+    progress: Progress,
     state: State<'_, AppState>,
     url: String,
     target_dir: String,
@@ -383,8 +388,7 @@ pub async fn git_clone(
     let target = PathBuf::from(&target_dir);
     let url_clone = url.clone();
     let target_clone = target.clone();
-    let settings = state.store.load_settings();
-    let clone_timeout = Duration::from_secs(settings.git_command_timeout_secs.max(120));
+    let transfer = Transfer::reserve(&target, progress)?;
     let exec = tokio::task::spawn_blocking(move || {
         // Clone has no repository config yet. Honor the user's global Git config so SSH
         // and credential helpers keep working; the new project stays untrusted.
@@ -392,7 +396,7 @@ pub async fn git_clone(
             GitCli::clone_repo_with_timeout(
                 &url_clone,
                 &target_clone,
-                clone_timeout,
+                transfer,
                 recurse_submodules.unwrap_or(false),
             )
         })
@@ -400,6 +404,9 @@ pub async fn git_clone(
     .await
     .map_err(|e| e.to_string())?;
 
+    if exec.code == crate::git::transfer::CANCELLED {
+        return Err("clone_cancelled".into());
+    }
     if !exec.success {
         return Err(if exec.stderr.is_empty() {
             "Clone failed".to_string()
@@ -846,6 +853,9 @@ pub async fn git_fetch(
     let use_prune = prune.unwrap_or(settings.fetch_prune);
     let timeout = Duration::from_secs(settings.git_command_timeout_secs);
     let path = PathBuf::from(&repo_path);
+    if Transfer::active(&path) {
+        return Err("Transfer in progress".into());
+    }
     run_trusted_git(&state, &repo_path, move || {
         GitCli::fetch_with_options(&path, &remote, use_prune, timeout)
     })
@@ -853,7 +863,26 @@ pub async fn git_fetch(
 }
 
 #[tauri::command]
+pub async fn git_fetch_interactive(
+    progress: Progress,
+    state: State<'_, AppState>,
+    repo_path: String,
+    remote: String,
+    prune: Option<bool>,
+) -> Result<GitExecResult, String> {
+    let settings = state.store.load_settings();
+    let use_prune = prune.unwrap_or(settings.fetch_prune);
+    let path = PathBuf::from(&repo_path);
+    let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
+    run_trusted_git(&state, &repo_path, move || {
+        GitCli::fetch_with_options(&path, &remote, use_prune, transfer)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn git_pull(
+    progress: Progress,
     state: State<'_, AppState>,
     repo_path: String,
     remote: String,
@@ -861,12 +890,11 @@ pub async fn git_pull(
     rebase: bool,
     ff_only: Option<bool>,
 ) -> Result<GitExecResult, String> {
-    let settings = state.store.load_settings();
-    let timeout = Duration::from_secs(settings.git_command_timeout_secs);
     let path = PathBuf::from(&repo_path);
     let ff = ff_only.unwrap_or(false);
+    let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
     run_trusted_git(&state, &repo_path, move || {
-        GitCli::pull_with_timeout(&path, &remote, branch.as_deref(), rebase, ff, timeout)
+        GitCli::pull_with_timeout(&path, &remote, branch.as_deref(), rebase, ff, transfer)
     })
     .await
 }
@@ -935,6 +963,7 @@ pub async fn get_submodules(
 
 #[tauri::command]
 pub async fn git_submodule_update(
+    progress: Progress,
     state: State<'_, AppState>,
     repo_path: String,
     init: bool,
@@ -945,8 +974,9 @@ pub async fn git_submodule_update(
         resolve_safe_repo_path(&repo_path, sub_path)?;
     }
     let repo = PathBuf::from(&repo_path);
+    let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
     run_trusted_git(&state, &repo_path, move || {
-        GitCli::submodule_update(&repo, init, remote, path.as_deref())
+        GitCli::submodule_update_with_env(&repo, init, remote, path.as_deref(), transfer, &[])
     })
     .await
 }
@@ -962,6 +992,7 @@ pub async fn git_submodule_sync(
 
 #[tauri::command]
 pub async fn git_submodule_add(
+    progress: Progress,
     state: State<'_, AppState>,
     repo_path: String,
     url: String,
@@ -969,8 +1000,9 @@ pub async fn git_submodule_add(
 ) -> Result<GitExecResult, String> {
     resolve_safe_repo_path(&repo_path, &path)?;
     let repo = PathBuf::from(&repo_path);
+    let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
     run_trusted_git(&state, &repo_path, move || {
-        GitCli::submodule_add(&repo, &url, &path)
+        GitCli::submodule_add_with_env(&repo, &url, &path, transfer, &[])
     })
     .await
 }
@@ -1003,7 +1035,9 @@ pub async fn git_remote_set_url(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn git_push(
+    progress: Progress,
     state: State<'_, AppState>,
     repo_path: String,
     remote: String,
@@ -1011,9 +1045,8 @@ pub async fn git_push(
     set_upstream: bool,
     force_with_lease: Option<bool>,
     confirm_branch: Option<String>,
-) -> Result<GitExecResult, String> {
+) -> Result<PushResult, String> {
     let settings = state.store.load_settings();
-    let timeout = Duration::from_secs(settings.git_command_timeout_secs);
     let force = force_with_lease.unwrap_or(false);
     if force {
         let branch_name = branch.clone().unwrap_or_default();
@@ -1029,17 +1062,31 @@ pub async fn git_push(
         }
     }
     let path = PathBuf::from(&repo_path);
+    let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
     run_trusted_git(&state, &repo_path, move || {
-        GitCli::push_with_options(
+        let target = Target::snapshot(&path, &remote, branch.as_deref());
+        let result = GitCli::push_with_options(
             &path,
             &remote,
             branch.as_deref(),
             set_upstream,
             force,
-            timeout,
-        )
+            transfer,
+        );
+        PushResult { result, target }
     })
     .await
+}
+
+#[tauri::command]
+pub async fn git_check_push(
+    state: State<'_, AppState>,
+    repo_path: String,
+    target: Target,
+) -> Result<Option<bool>, String> {
+    let timeout = Duration::from_secs(state.store.load_settings().git_command_timeout_secs);
+    let path = PathBuf::from(&repo_path);
+    run_trusted_git(&state, &repo_path, move || target.check(&path, timeout)).await
 }
 
 #[tauri::command]
@@ -1361,16 +1408,16 @@ pub async fn git_create_tag(
 
 #[tauri::command]
 pub async fn git_push_tag(
+    progress: Progress,
     state: State<'_, AppState>,
     repo_path: String,
     remote: String,
     tag_name: Option<String>,
 ) -> Result<GitExecResult, String> {
-    let settings = state.store.load_settings();
-    let timeout = Duration::from_secs(settings.git_command_timeout_secs);
     let path = PathBuf::from(&repo_path);
+    let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
     run_trusted_git(&state, &repo_path, move || {
-        GitCli::push_tag_with_timeout(&path, &remote, tag_name.as_deref(), timeout)
+        GitCli::push_tag_with_timeout(&path, &remote, tag_name.as_deref(), transfer)
     })
     .await
 }

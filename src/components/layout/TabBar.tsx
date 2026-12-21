@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { getVisibleAvailableUpdate } from '../../lib/updater';
+import { TransferPanel } from '../common/TransferPanel';
 import { Tooltip } from '../common/Tooltip';
 import { TabContextMenu, type TabContextTarget } from './TabContextMenu';
 import {
@@ -191,6 +192,7 @@ export function TabBar({ onAddProject, onOpenSettings, onOpenCommandPalette }: T
 
       {/* Right Quick Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
+        <TransferPanel />
         {visibleUpdate ? (
           <Tooltip
             content={t('settings:update.availableTooltip', {

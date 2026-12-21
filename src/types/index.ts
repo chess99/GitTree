@@ -221,6 +221,7 @@ export interface WorkspaceImportResult {
 }
 
 export interface GitExecResult {
+  transferNotice?: string;
   success: boolean;
   code: number;
   stdout: string;

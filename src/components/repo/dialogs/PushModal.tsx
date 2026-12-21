@@ -1,3 +1,5 @@
+import { TransferDialog } from '../../common/TransferPanel';
+import { useTransferStore } from '../../../stores/useTransferStore';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -10,6 +12,12 @@ import { useEscapeKey } from '../../../hooks/useEscapeKey';
 import { Upload, X } from 'lucide-react';
 
 export function PushModal() {
+  const repoPath = useRepoStore(s => s.currentRepoPath);
+  const [submitted, setSubmitted] = useState<number>();
+  const task = useTransferStore(s => s.tasks.find(item =>
+    item.operation === 'push' && item.path === repoPath &&
+    (!item.finished || (item.id === submitted && ['different', 'unknown', 'verified'].includes(item.status)))
+  ));
   const { t } = useTranslation(['repo', 'common']);
   const { activeModal, setActiveModal, doPush, executingCmd, branches, remotes, pushPreset } =
     useRepoStore(
@@ -55,7 +63,10 @@ export function PushModal() {
   }, [forceWithLease]);
 
   useEffect(() => {
-    if (activeModal !== 'push') return;
+    if (activeModal !== 'push') {
+      setSubmitted(undefined);
+      return;
+    }
     const initialBranch = pushPreset?.branch ?? currentBranch;
     const initialRemote =
       pushPreset?.remote ??
@@ -73,6 +84,7 @@ export function PushModal() {
   useEscapeKey(activeModal === 'push', () => setActiveModal(null));
 
   if (activeModal !== 'push') return null;
+  if (task) return <TransferDialog task={task} onClose={() => setActiveModal(null)} />;
 
   const protectedTarget = forceWithLease && isProtectedBranch(targetBranch, protectedBranches);
   const confirmReady = !protectedTarget || confirmBranch === targetBranch;
@@ -80,14 +92,17 @@ export function PushModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmReady) return;
-    const ok = await doPush(
+    const request = doPush(
       remote,
       targetBranch,
       setUpstream,
       forceWithLease,
       protectedTarget ? confirmBranch : undefined
     );
-    if (ok) setActiveModal(null);
+    setSubmitted(useTransferStore.getState().tasks.find(item => item.path === repoPath && !item.finished)?.id);
+    const ok = await request;
+    const state = useRepoStore.getState();
+    if (ok && state.currentRepoPath === repoPath && state.activeModal === 'push') setActiveModal(null);
   };
 
   return (

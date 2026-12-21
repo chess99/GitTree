@@ -3,7 +3,9 @@ pub mod graph;
 mod image_diff;
 pub mod insights;
 pub mod pool;
+pub mod push_check;
 pub mod reader;
+pub mod transfer;
 
 pub use cli::GitCli;
 pub use graph::GitGraph;

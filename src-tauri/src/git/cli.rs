@@ -1,3 +1,4 @@
+use super::transfer::Execution;
 use crate::models::{
     BisectStateInfo, BlameLineInfo, CommitInfo, DiffHunk, FileBlameResult, GitExecResult,
     GlobalGitIdentity, RebaseStateInfo, RebaseTodoAction, RebaseTodoItem, ReflogEntry,
@@ -357,7 +358,11 @@ impl GitCli {
         })
     }
 
-    pub fn run_git(repo_path: &Path, args: &[&str], timeout: Duration) -> GitExecResult {
+    pub fn run_git(
+        repo_path: &Path,
+        args: &[&str],
+        timeout: impl Into<Execution>,
+    ) -> GitExecResult {
         Self::run_git_internal(repo_path, args, None, &[], timeout)
     }
 
@@ -374,7 +379,7 @@ impl GitCli {
         repo_path: &Path,
         args: &[&str],
         extra_envs: &[(&str, &str)],
-        timeout: Duration,
+        timeout: impl Into<Execution>,
     ) -> GitExecResult {
         Self::run_git_internal(repo_path, args, None, extra_envs, timeout)
     }
@@ -389,7 +394,7 @@ impl GitCli {
         args: &[&str],
         stdin_data: Option<&str>,
         extra_envs: &[(&str, &str)],
-        timeout: Duration,
+        timeout: impl Into<Execution>,
     ) -> GitExecResult {
         let started = Instant::now();
         let recorded_args: Vec<String> = args.iter().copied().map(sanitize_recorded_text).collect();
@@ -426,7 +431,18 @@ impl GitCli {
         if !honor_repo_config {
             cmd.args(protective_git_args(&isolated_hooks_dir()));
         }
-        cmd.args(args);
+        let execution = timeout.into();
+        if matches!(execution, Execution::Interactive(_)) {
+            let split = args
+                .iter()
+                .position(|arg| *arg == "--")
+                .unwrap_or(args.len());
+            cmd.args(&args[..split])
+                .arg("--progress")
+                .args(&args[split..]);
+        } else {
+            cmd.args(args);
+        }
         cmd.env("GIT_TERMINAL_PROMPT", "0");
         cmd.env("LC_ALL", "C");
         for (k, v) in extra_envs {
@@ -437,6 +453,14 @@ impl GitCli {
         }
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
+
+        let timeout = match execution {
+            Execution::Timed(limit) => limit,
+            Execution::Interactive(transfer) => {
+                let result = transfer.execute(&mut cmd);
+                return finish(result.code, result);
+            }
+        };
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -553,7 +577,7 @@ impl GitCli {
     pub fn clone_repo_with_timeout(
         url: &str,
         target_dir: &Path,
-        timeout: Duration,
+        timeout: impl Into<Execution>,
         recurse_submodules: bool,
     ) -> GitExecResult {
         let Some(parent) = target_dir.parent() else {
@@ -603,14 +627,22 @@ impl GitCli {
         remote: bool,
         path: Option<&str>,
     ) -> GitExecResult {
-        Self::submodule_update_with_env(repo_path, init, remote, path, &[])
+        Self::submodule_update_with_env(
+            repo_path,
+            init,
+            remote,
+            path,
+            Duration::from_secs(120),
+            &[],
+        )
     }
 
-    fn submodule_update_with_env(
+    pub(crate) fn submodule_update_with_env(
         repo_path: &Path,
         init: bool,
         remote: bool,
         path: Option<&str>,
+        timeout: impl Into<Execution>,
         extra_envs: &[(&str, &str)],
     ) -> GitExecResult {
         if let Some(Err(err)) = path
@@ -638,7 +670,7 @@ impl GitCli {
             args.push("--");
             args.push(path);
         }
-        Self::run_git_with_env(repo_path, &args, extra_envs, Duration::from_secs(120))
+        Self::run_git_with_env(repo_path, &args, extra_envs, timeout)
     }
 
     /// Copy submodule URLs from `.gitmodules` into the local config, recursively.
@@ -653,13 +685,14 @@ impl GitCli {
     /// Clone `url` into `path` and register it as a submodule. Local `file://` sources are
     /// refused unless the user's Git config allows them.
     pub fn submodule_add(repo_path: &Path, url: &str, path: &str) -> GitExecResult {
-        Self::submodule_add_with_env(repo_path, url, path, &[])
+        Self::submodule_add_with_env(repo_path, url, path, Duration::from_secs(120), &[])
     }
 
-    fn submodule_add_with_env(
+    pub(crate) fn submodule_add_with_env(
         repo_path: &Path,
         url: &str,
         path: &str,
+        timeout: impl Into<Execution>,
         extra_envs: &[(&str, &str)],
     ) -> GitExecResult {
         let Ok(url) = Self::validate_remote_url(url) else {
@@ -672,7 +705,7 @@ impl GitCli {
             repo_path,
             &["submodule", "add", "--", &url, path],
             extra_envs,
-            Duration::from_secs(120),
+            timeout,
         )
     }
 
@@ -735,7 +768,7 @@ impl GitCli {
         repo_path: &Path,
         remote: &str,
         prune: bool,
-        timeout: Duration,
+        timeout: impl Into<Execution>,
     ) -> GitExecResult {
         let Ok(remote) = reject_option_token(remote) else {
             return invalid_input("Invalid remote name".to_string());
@@ -771,7 +804,7 @@ impl GitCli {
         branch: Option<&str>,
         rebase: bool,
         ff_only: bool,
-        timeout: Duration,
+        timeout: impl Into<Execution>,
     ) -> GitExecResult {
         let Ok(remote) = reject_option_token(remote) else {
             return invalid_input("Invalid remote name".to_string());
@@ -805,7 +838,7 @@ impl GitCli {
         branch: Option<&str>,
         set_upstream: bool,
         force_with_lease: bool,
-        timeout: Duration,
+        timeout: impl Into<Execution>,
     ) -> GitExecResult {
         let args = match push_arg_list(
             set_upstream,
@@ -1274,7 +1307,7 @@ impl GitCli {
         repo_path: &Path,
         remote: &str,
         tag_name: Option<&str>,
-        timeout: Duration,
+        timeout: impl Into<Execution>,
     ) -> GitExecResult {
         let Ok(remote) = reject_option_token(remote) else {
             return invalid_input("Invalid remote name".to_string());
@@ -2735,6 +2768,8 @@ mod tests {
             &parent,
             child.to_str().expect("child path"),
             "libs/child",
+            crate::git::transfer::Transfer::reserve(&parent, tauri::ipc::Channel::new(|_| Ok(())))
+                .unwrap(),
             ALLOW_FILE_TRANSPORT,
         );
         assert!(added.success, "{}", added.stderr);
@@ -2786,6 +2821,8 @@ mod tests {
             true,
             false,
             Some("libs/child"),
+            crate::git::transfer::Transfer::reserve(&parent, tauri::ipc::Channel::new(|_| Ok(())))
+                .unwrap(),
             ALLOW_FILE_TRANSPORT,
         );
         assert!(updated.success, "{}", updated.stderr);

@@ -91,6 +91,7 @@
   "protectedBranches": "受保护分支",
   "protectedBranchesDesc": "用逗号分隔。对这些分支做安全强推时，需要输入分支名确认。release/* 会匹配 release/1.2。",
   "gitTimeout": "Git 网络命令超时时间",
+  "gitTimeoutHint": "限制自动抓取和远端核实的等待时间。手动传输首次等待超过此时间时会提醒，收到输出后连续 120 秒无新进展会再次提醒。",
   "gitTimeoutOptions": {
     "15": "15 秒",
     "30": "30 秒（推荐）",

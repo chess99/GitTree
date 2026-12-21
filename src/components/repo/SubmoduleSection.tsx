@@ -49,6 +49,10 @@ export function SubmoduleSection() {
     setBusy(true);
     try {
       const result = await action();
+      if (result && result.transferNotice) {
+        toast(result.transferNotice);
+        return;
+      }
       if (result && !result.success) {
         toast.error(t('sidebar.submoduleActions.failed', { error: result.stderr || `exit ${result.code}` }));
         return;
