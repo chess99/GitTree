@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub(crate) enum RemovalError {
     Failed(String),
+    #[cfg_attr(not(windows), allow(dead_code))]
     InUse,
     Incomplete(String),
     EmptyFolder(Box<EmptyFolder>, String),
