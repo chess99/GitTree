@@ -59,8 +59,8 @@ export const tauriApi = {
     invoke<boolean>('set_project_trust', { projectId, trusted }),
 
   // Scanner, Importer & Clone
-  scanDirectory: (path: string, maxDepth?: number) =>
-    invoke<Project[]>('scan_directory', { path, maxDepth: maxDepth ?? 3 }),
+  scanDirectory: (path: string, maxDepth?: number, includeWorktrees = false) =>
+    invoke<Project[]>('scan_directory', { path, maxDepth: maxDepth ?? 3, includeWorktrees }),
   previewSourcetreeProjects: (customPath?: string) =>
     invoke<Project[]>('preview_sourcetree_projects', { customPath }),
   importSourcetreeProjects: (selectedPaths?: string[], customPath?: string) =>

@@ -241,6 +241,7 @@
       "browseTooltip": "选择文件夹",
       "scanning": "扫描中...",
       "button": "开始扫描",
+      "includeWorktrees": "包含 Git Worktree（将独立 worktree 工作目录作为仓库扫出）",
       "discovered": "已发现仓库 ({{count}})",
       "selectAll": "全选",
       "deselectAll": "取消全选",

@@ -308,9 +308,14 @@ pub async fn set_project_trust(
 }
 
 #[tauri::command]
-pub async fn scan_directory(path: String, max_depth: usize) -> Result<Vec<Project>, String> {
+pub async fn scan_directory(
+    path: String,
+    max_depth: usize,
+    include_worktrees: Option<bool>,
+) -> Result<Vec<Project>, String> {
     let p = PathBuf::from(path);
-    let scanner = RepositoryScanner::new(max_depth);
+    let scanner = RepositoryScanner::new(max_depth)
+        .with_include_worktrees(include_worktrees.unwrap_or(false));
     tokio::task::spawn_blocking(move || scanner.scan_path(&p))
         .await
         .map_err(|e| e.to_string())

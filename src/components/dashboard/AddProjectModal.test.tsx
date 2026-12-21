@@ -33,6 +33,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   mockedInvoke.mockReset();
+  window.localStorage.removeItem('gittree.scanIncludeWorktrees');
   useWorkspaceStore.setState({
     projects: [
       makeProject({
@@ -177,5 +178,61 @@ describe('AddProjectModal label binding on import', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加仓库' }));
     await Promise.resolve();
     expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it('passes includeWorktrees toggle from scan tab and always enables worktrees on local tab', async () => {
+    const wtProject = makeProject({
+      id: 'wt-1',
+      name: 'combine-pay-api',
+      localPath: '/repos/reqs/req-1/combine-pay-api',
+    });
+
+    mockedInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'scan_directory') return [wtProject];
+      return undefined;
+    });
+
+    render(<AddProjectModal isOpen onClose={vi.fn()} />);
+
+    const dirInput = screen.getByPlaceholderText('/Users/.../Coding');
+    fireEvent.change(dirInput, { target: { value: '/repos/reqs/req-1' } });
+    fireEvent.click(screen.getByRole('button', { name: '开始扫描' }));
+
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith('scan_directory', {
+        path: '/repos/reqs/req-1',
+        maxDepth: 3,
+        includeWorktrees: false,
+      });
+    });
+
+    const wtCheckbox = screen.getByLabelText(
+      '包含 Git Worktree（将独立 worktree 工作目录作为仓库扫出）'
+    );
+    fireEvent.click(wtCheckbox);
+    fireEvent.click(screen.getByRole('button', { name: '开始扫描' }));
+
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith('scan_directory', {
+        path: '/repos/reqs/req-1',
+        maxDepth: 3,
+        includeWorktrees: true,
+      });
+    });
+    expect(window.localStorage.getItem('gittree.scanIncludeWorktrees')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '本地路径' }));
+    fireEvent.change(screen.getByPlaceholderText('/Users/username/Projects/my-app'), {
+      target: { value: '/repos/reqs/req-1/combine-pay-api' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '添加仓库' }));
+
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith('scan_directory', {
+        path: '/repos/reqs/req-1/combine-pay-api',
+        maxDepth: 1,
+        includeWorktrees: true,
+      });
+    });
   });
 });

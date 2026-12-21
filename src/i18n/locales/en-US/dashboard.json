@@ -241,6 +241,7 @@
       "browseTooltip": "Browse directory",
       "scanning": "Scanning...",
       "button": "Scan",
+      "includeWorktrees": "Include Git worktrees (discover linked worktree folders as repositories)",
       "discovered": "Discovered Repositories ({{count}})",
       "selectAll": "Select All",
       "deselectAll": "Deselect All",

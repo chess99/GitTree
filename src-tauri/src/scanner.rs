@@ -4,6 +4,7 @@ use walkdir::WalkDir;
 
 pub struct RepositoryScanner {
     max_depth: usize,
+    include_worktrees: bool,
     exclude_patterns: Vec<String>,
 }
 
@@ -11,6 +12,7 @@ impl Default for RepositoryScanner {
     fn default() -> Self {
         Self {
             max_depth: 3,
+            include_worktrees: false,
             exclude_patterns: vec![
                 "node_modules".to_string(),
                 "target".to_string(),
@@ -35,6 +37,11 @@ impl RepositoryScanner {
             max_depth,
             ..Default::default()
         }
+    }
+
+    pub fn with_include_worktrees(mut self, include_worktrees: bool) -> Self {
+        self.include_worktrees = include_worktrees;
+        self
     }
 
     pub fn scan_path(&self, root_dir: &Path) -> Vec<Project> {
@@ -84,8 +91,8 @@ impl RepositoryScanner {
         let Ok(repo) = git2::Repository::open(dir) else {
             return GitInspectResult::NotARepo;
         };
-        // Skip linked worktrees so workspace directory scans don't duplicate the main repository card.
-        if repo.is_worktree() {
+        // Skip linked worktrees unless explicitly requested so workspace scans don't duplicate the main card.
+        if repo.is_worktree() && !self.include_worktrees {
             return GitInspectResult::Worktree;
         }
         let name = dir
@@ -188,6 +195,18 @@ mod tests {
         let found = scanner.scan_path(temp.path());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "main-repo");
+
+        let wt_scanner = RepositoryScanner::default().with_include_worktrees(true);
+        let found_with_wt = wt_scanner.scan_path(temp.path());
+        let wt_names: Vec<&str> = found_with_wt.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(found_with_wt.len(), 2);
+        assert!(wt_names.contains(&"main-repo"));
+        assert!(wt_names.contains(&"main-repo-wt"));
+
+        let direct_wt_scanner = RepositoryScanner::new(1).with_include_worktrees(true);
+        let direct_found = direct_wt_scanner.scan_path(&wt_dir);
+        assert_eq!(direct_found.len(), 1);
+        assert_eq!(direct_found[0].name, "main-repo-wt");
     }
 
     #[test]

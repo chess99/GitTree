@@ -34,6 +34,16 @@ interface AddProjectModalProps {
 
 type TabMode = 'scan' | 'local' | 'clone' | 'sourcetree';
 
+const SCAN_INCLUDE_WORKTREES_KEY = 'gittree.scanIncludeWorktrees';
+
+function readScanIncludeWorktreesPreference(): boolean {
+  try {
+    return window.localStorage.getItem(SCAN_INCLUDE_WORKTREES_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
   const { t } = useTranslation(['dashboard', 'common']);
   const { projects, loadProjects, refreshAllProjects, settings } = useWorkspaceStore(
@@ -61,6 +71,9 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
     () => settings.scanDirectories[0] || settings.defaultCloneDir || ''
   );
   const maxDepth = settings.scanDepth || 3;
+  const [includeWorktrees, setIncludeWorktrees] = useState<boolean>(
+    readScanIncludeWorktreesPreference
+  );
   const [isScanning, setIsScanning] = useState(false);
   const [scanResults, setScanResults] = useState<Project[]>([]);
   const [selectedScanIds, setSelectedScanIds] = useState<Set<string>>(new Set());
@@ -190,7 +203,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
 
     setIsSubmitting(true);
     try {
-      const scanned = await tauriApi.scanDirectory(localPath.trim(), 1);
+      const scanned = await tauriApi.scanDirectory(localPath.trim(), 1, true);
       if (scanned.length === 0) {
         toast.error(t('dashboard:addModal.local.invalidRepo'));
         setIsSubmitting(false);
@@ -213,7 +226,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
     if (!scanDir.trim()) return;
     setIsScanning(true);
     try {
-      const results = await tauriApi.scanDirectory(scanDir.trim(), maxDepth);
+      const results = await tauriApi.scanDirectory(scanDir.trim(), maxDepth, includeWorktrees);
       setScanResults(results);
       setSelectedScanIds(new Set(results.map((r) => r.id)));
       if (results.length === 0) {
@@ -424,6 +437,23 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
                     </span>
                   </button>
                 </div>
+                <label className="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer select-none pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={includeWorktrees}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setIncludeWorktrees(next);
+                      try {
+                        window.localStorage.setItem(SCAN_INCLUDE_WORKTREES_KEY, String(next));
+                      } catch {
+                        // Ignore storage write errors in restricted environments.
+                      }
+                    }}
+                    className="rounded border-gray-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>{t('dashboard:addModal.scan.includeWorktrees')}</span>
+                </label>
               </div>
 
               <ImportLabelsField
