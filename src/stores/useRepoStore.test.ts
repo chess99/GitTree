@@ -208,14 +208,13 @@ describe('useRepoStore auto-fetch on opening a project tab', () => {
 describe('useRepoStore background refresh', () => {
   const repoPath = '/repos/images';
   const pngPath = 'docs/promo.png';
-  const imageDiff: DiffFile = {
+  const sampleDiff: DiffFile = {
     oldPath: pngPath,
     newPath: pngPath,
     isBinary: true,
     hunks: [],
     addedLines: 0,
     deletedLines: 0,
-    imageDiff: { before: null, after: { status: 'ready', src: 'data:image/png;base64,AA==' } },
   };
 
   beforeEach(() => {
@@ -246,7 +245,7 @@ describe('useRepoStore background refresh', () => {
     ];
     mockedInvoke.mockImplementation((cmd, args) => {
       if (cmd === 'get_commit_files') return Promise.resolve(commitFiles);
-      if (cmd === 'get_commit_file_diff') return Promise.resolve(imageDiff);
+      if (cmd === 'get_commit_file_diff') return Promise.resolve(sampleDiff);
       return defaultInvoke(cmd, args);
     });
 
@@ -258,7 +257,7 @@ describe('useRepoStore background refresh', () => {
     await loadRepoData({ silent: true });
 
     expect(useRepoStore.getState().selectedCommitFilePath).toBe(pngPath);
-    expect(useRepoStore.getState().selectedCommitDiff).toBe(imageDiff);
+    expect(useRepoStore.getState().selectedCommitDiff).toBe(sampleDiff);
     expect(mockedInvoke.mock.calls.map(([cmd]) => cmd)).not.toContain('get_commit_files');
     expect(mockedInvoke.mock.calls.map(([cmd]) => cmd)).not.toContain('get_commit_file_diff');
   });
@@ -275,13 +274,13 @@ describe('useRepoStore background refresh', () => {
       if (cmd === 'get_file_diff') return nextDiff;
       return defaultInvoke(cmd, args);
     });
-    useRepoStore.setState({ viewMode: 'status', selectedFilePath: pngPath, activeDiff: imageDiff });
+    useRepoStore.setState({ viewMode: 'status', selectedFilePath: pngPath, activeDiff: sampleDiff });
 
     await useRepoStore.getState().loadRepoData({ silent: true });
 
     expect(useRepoStore.getState().loadingDiff).toBe(false);
-    expect(useRepoStore.getState().activeDiff).toBe(imageDiff);
-    const updated = { ...imageDiff };
+    expect(useRepoStore.getState().activeDiff).toBe(sampleDiff);
+    const updated = { ...sampleDiff };
     resolveDiff(updated);
     await vi.waitFor(() => expect(useRepoStore.getState().activeDiff).toBe(updated));
   });
