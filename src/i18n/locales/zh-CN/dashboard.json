@@ -259,6 +259,17 @@
       "importing": "导入中...",
       "submit": "从 SourceTree 一键导入 ({{count}})",
       "successToast": "已从 SourceTree 成功导入 {{count}} 个仓库及分组标签！"
+    },
+    "labels": {
+      "title": "绑定标签（可选）",
+      "counter": "{{count}} / {{max}}",
+      "placeholder": "输入标签名并按回车添加，例如 Backend、Work",
+      "add": "添加",
+      "suggestions": "已有标签：",
+      "removeTooltip": "移除标签 {{label}}",
+      "tooLong": "标签长度不能超过 {{max}} 个字符",
+      "invalidChars": "标签仅支持字母、数字、中文、空格和连字符 (-)",
+      "maxReached": "每个仓库最多绑定 {{max}} 个标签"
     }
   },
   "activity": {

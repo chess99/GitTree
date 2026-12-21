@@ -1,9 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { tauriApi } from '../../lib/tauri';
-import { labelColorClass } from '../../lib/labels';
+import {
+  labelCatalog,
+  labelColorClass,
+  MAX_LABEL_CHARS,
+  MAX_LABELS,
+  mergeLabels,
+  validateLabel,
+} from '../../lib/labels';
+import { ImportLabelsField } from './ImportLabelsField';
 import toast from 'react-hot-toast';
 import {
   FolderPlus,
@@ -28,17 +36,24 @@ type TabMode = 'scan' | 'local' | 'clone' | 'sourcetree';
 
 export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
   const { t } = useTranslation(['dashboard', 'common']);
-  const { loadProjects, refreshAllProjects, settings } = useWorkspaceStore(
+  const { projects, loadProjects, refreshAllProjects, settings } = useWorkspaceStore(
     useShallow((s) => ({
+      projects: s.projects,
       loadProjects: s.loadProjects,
       refreshAllProjects: s.refreshAllProjects,
       settings: s.settings,
     }))
   );
+  const existingLabelSuggestions = useMemo(
+    () => labelCatalog(projects).map((item) => item.name),
+    [projects]
+  );
   const [mode, setMode] = useState<TabMode>('scan');
 
   // Single Local
   const [localPath, setLocalPath] = useState('');
+  const [localLabels, setLocalLabels] = useState<string[]>([]);
+  const [localLabelInput, setLocalLabelInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Scan Directory
@@ -49,6 +64,8 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
   const [isScanning, setIsScanning] = useState(false);
   const [scanResults, setScanResults] = useState<Project[]>([]);
   const [selectedScanIds, setSelectedScanIds] = useState<Set<string>>(new Set());
+  const [scanLabels, setScanLabels] = useState<string[]>([]);
+  const [scanLabelInput, setScanLabelInput] = useState('');
 
   // Clone Remote
   const [cloneUrl, setCloneUrl] = useState('');
@@ -108,9 +125,69 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
     }
   };
 
+  const resolveLabelsForSubmit = (
+    selected: string[],
+    pendingInput: string,
+    setSelected: (next: string[]) => void,
+    setPendingInput: (val: string) => void
+  ): string[] | null => {
+    const trimmed = pendingInput.trim();
+    if (!trimmed) return selected;
+
+    const result = validateLabel(trimmed);
+    if (!result.ok) {
+      if (result.reason === 'tooLong') {
+        toast.error(t('dashboard:addModal.labels.tooLong', { max: MAX_LABEL_CHARS }));
+      } else if (result.reason === 'invalidChars') {
+        toast.error(t('dashboard:addModal.labels.invalidChars'));
+      }
+      return null;
+    }
+
+    const exists = selected.some((l) => l.toLowerCase() === result.value.toLowerCase());
+    if (!exists && selected.length >= MAX_LABELS) {
+      toast.error(t('dashboard:addModal.labels.maxReached', { max: MAX_LABELS }));
+      return null;
+    }
+
+    const merged = mergeLabels(selected, [result.value]);
+    setSelected(merged);
+    setPendingInput('');
+    return merged;
+  };
+
+  const prepareProjectForUpsert = (scannedProject: Project, labelsToBind: string[]): Project => {
+    const existing = projects.find(
+      (item) => item.id === scannedProject.id || item.localPath === scannedProject.localPath
+    );
+    if (!existing) {
+      return {
+        ...scannedProject,
+        labels: mergeLabels([], labelsToBind),
+      };
+    }
+    return {
+      ...scannedProject,
+      createdAt: existing.createdAt,
+      favorite: existing.favorite,
+      archived: existing.archived,
+      description: existing.description,
+      trusted: existing.trusted,
+      labels: mergeLabels(existing.labels ?? [], labelsToBind),
+    };
+  };
+
   const handleAddSingleLocal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!localPath.trim()) return;
+    const labelsToBind = resolveLabelsForSubmit(
+      localLabels,
+      localLabelInput,
+      setLocalLabels,
+      setLocalLabelInput
+    );
+    if (!labelsToBind) return;
+
     setIsSubmitting(true);
     try {
       const scanned = await tauriApi.scanDirectory(localPath.trim(), 1);
@@ -119,7 +196,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
         setIsSubmitting(false);
         return;
       }
-      const p = scanned[0];
+      const p = prepareProjectForUpsert(scanned[0], labelsToBind);
       await tauriApi.upsertProject(p);
       await loadProjects();
       void refreshAllProjects(true);
@@ -154,10 +231,18 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
   const handleSaveScanned = async () => {
     const toSave = scanResults.filter((r) => selectedScanIds.has(r.id));
     if (toSave.length === 0) return;
+    const labelsToBind = resolveLabelsForSubmit(
+      scanLabels,
+      scanLabelInput,
+      setScanLabels,
+      setScanLabelInput
+    );
+    if (!labelsToBind) return;
+
     setIsSubmitting(true);
     try {
-      for (const p of toSave) {
-        await tauriApi.upsertProject(p);
+      for (const scanned of toSave) {
+        await tauriApi.upsertProject(prepareProjectForUpsert(scanned, labelsToBind));
       }
       await loadProjects();
       void refreshAllProjects(true);
@@ -341,6 +426,15 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
                 </div>
               </div>
 
+              <ImportLabelsField
+                labels={scanLabels}
+                inputValue={scanLabelInput}
+                onInputChange={setScanLabelInput}
+                onChange={setScanLabels}
+                suggestions={existingLabelSuggestions}
+                disabled={isSubmitting}
+              />
+
               {scanResults.length > 0 && (
                 <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
                   <div className="flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-300">
@@ -438,6 +532,15 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
                   </button>
                 </div>
               </div>
+
+              <ImportLabelsField
+                labels={localLabels}
+                inputValue={localLabelInput}
+                onInputChange={setLocalLabelInput}
+                onChange={setLocalLabels}
+                suggestions={existingLabelSuggestions}
+                disabled={isSubmitting}
+              />
 
               <div className="flex justify-end pt-3">
                 <button

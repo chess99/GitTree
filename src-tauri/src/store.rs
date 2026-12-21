@@ -107,6 +107,7 @@ impl ProjectStore {
     }
 
     pub fn upsert_project(&self, mut project: Project) -> Result<()> {
+        project.labels = normalize_labels(&project.labels).map_err(anyhow::Error::msg)?;
         let _guard = lock_store();
         let mut projects = self.read_projects_unlocked();
         if let Some(existing) = projects
@@ -513,6 +514,44 @@ mod tests {
         let loaded = store.load_projects();
         assert_eq!(loaded[0].name, "Renamed");
         assert!(loaded[0].trusted);
+    }
+
+    #[test]
+    fn upsert_project_normalizes_and_validates_labels() {
+        let dir = tempdir().expect("tempdir");
+        let store = ProjectStore::new(dir.path().to_path_buf());
+        let project = Project {
+            id: "repo1".to_string(),
+            name: "Repo 1".to_string(),
+            local_path: "/tmp/repo1".to_string(),
+            remote_url: None,
+            remote_host: RemoteHost::Local,
+            project_status: ProjectStatus::Ready,
+            git_status: None,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            last_synced: None,
+            last_activity: None,
+            favorite: false,
+            archived: false,
+            labels: vec![
+                "  Backend   API ".to_string(),
+                "backend api".to_string(),
+                "量化-1".to_string(),
+            ],
+            description: None,
+            trusted: false,
+        };
+        store
+            .upsert_project(project.clone())
+            .expect("upsert valid labels");
+        assert_eq!(
+            store.load_projects()[0].labels,
+            vec!["Backend API", "量化-1"]
+        );
+
+        let mut invalid = project;
+        invalid.labels = vec!["bad#label".to_string()];
+        assert!(store.upsert_project(invalid).is_err());
     }
 
     #[test]

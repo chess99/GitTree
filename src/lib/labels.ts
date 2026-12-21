@@ -5,6 +5,45 @@ export function collapseLabelSpace(value: string): string {
   return value.trim().replace(/\s+/g, ' ');
 }
 
+export type LabelValidationResult =
+  | { ok: true; value: string }
+  | { ok: false; reason: 'empty' | 'tooLong' | 'invalidChars' };
+
+const ALLOWED_LABEL_RE = /^[\p{L}\p{N} -]+$/u;
+
+export function validateLabel(raw: string): LabelValidationResult {
+  const value = collapseLabelSpace(raw);
+  if (!value) {
+    return { ok: false, reason: 'empty' };
+  }
+  if (Array.from(value).length > MAX_LABEL_CHARS) {
+    return { ok: false, reason: 'tooLong' };
+  }
+  if (!ALLOWED_LABEL_RE.test(value)) {
+    return { ok: false, reason: 'invalidChars' };
+  }
+  return { ok: true, value };
+}
+
+export function mergeLabels(
+  existing: readonly string[],
+  incoming: readonly string[],
+  max = MAX_LABELS
+): string[] {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...existing, ...incoming]) {
+    const label = collapseLabelSpace(raw);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(label);
+    if (merged.length >= max) break;
+  }
+  return merged;
+}
+
 const LABEL_COLORS = [
   'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800',
   'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',

@@ -259,6 +259,17 @@
       "importing": "Importing...",
       "submit": "One-Click Import from SourceTree ({{count}})",
       "successToast": "Successfully imported {{count}} repositories and group labels from SourceTree!"
+    },
+    "labels": {
+      "title": "Bind Labels (Optional)",
+      "counter": "{{count}} / {{max}}",
+      "placeholder": "Type a label and press Enter, e.g. Backend, Work",
+      "add": "Add",
+      "suggestions": "Existing labels:",
+      "removeTooltip": "Remove label {{label}}",
+      "tooLong": "Label cannot exceed {{max}} characters",
+      "invalidChars": "Labels can only use letters, numbers, spaces, hyphens (-), or CJK characters",
+      "maxReached": "A repository can have at most {{max}} labels"
     }
   },
   "activity": {
