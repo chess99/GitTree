@@ -206,6 +206,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::list_projects,
             commands::upsert_project,
+            commands::prepare_project_removal,
             commands::delete_project,
             commands::reorder_projects,
             commands::set_project_labels,

@@ -11,6 +11,8 @@ export interface ConfirmOptions {
   requireText?: string;
   checkboxLabel?: string;
   checkboxHint?: string;
+  checkboxDisabled?: boolean;
+  checkedConfirmText?: string;
 }
 
 export interface ConfirmResult {

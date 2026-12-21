@@ -45,6 +45,7 @@ import {
   type LabelMatchMode,
 } from '../lib/dashboardView';
 import { resolveProjectRemote } from '../lib/gitRemote';
+import { canUseGit, isNonRepo } from '../lib/projectStatus';
 import toast from 'react-hot-toast';
 
 export interface WorkspaceTab {
@@ -164,7 +165,7 @@ interface WorkspaceState {
   toggleFavorite: (projectId: string) => Promise<void>;
   toggleArchive: (projectId: string) => Promise<void>;
   setProjectTrust: (projectId: string, trusted: boolean) => Promise<void>;
-  deleteProject: (projectId: string, deleteLocalFiles?: boolean) => Promise<void>;
+  deleteProject: (projectId: string, deleteLocalFiles?: boolean, removalTarget?: number) => Promise<void>;
 
   // Bulk dock
   bulkRunning: boolean;
@@ -302,6 +303,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   activeTabId: 'home',
 
   openRepoTab: (project: Project) => {
+    if (!canUseGit(project)) return;
     const { tabs } = get();
     const existing = tabs.find((t) => t.id === project.id);
     if (existing) {
@@ -735,14 +737,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
-  deleteProject: async (projectId: string, deleteLocalFiles = false) => {
+  deleteProject: async (projectId, deleteLocalFiles = false, removalTarget) => {
     if (get().removingProjectIds.has(projectId)) return;
     const project = get().projects.find((p) => p.id === projectId);
     if (!project) return;
     set((state) => ({ removingProjectIds: new Set(state.removingProjectIds).add(projectId) }));
     let incomplete = false;
     try {
-      const outcome = await removeProjectWithRecovery(projectId, project.localPath, deleteLocalFiles);
+      const outcome = await removeProjectWithRecovery(projectId, project.localPath, deleteLocalFiles, removalTarget);
       if (outcome === 'cancelled') return;
       if (outcome === 'incomplete') {
         incomplete = true;
@@ -1127,6 +1129,15 @@ useWorkspaceStore.subscribe((state, prev) => {
   const prevPref = dashboardPreferenceFrom(prev);
   if (JSON.stringify(nextPref) !== JSON.stringify(prevPref)) {
     writeDashboardView(nextPref);
+  }
+  if (state.projects !== prev.projects && state.tabs.length > 1) {
+    const folders = new Set(state.projects.filter(isNonRepo).map((p) => p.localPath));
+    const tabs = state.tabs.filter((tab) => !tab.repoPath || !folders.has(tab.repoPath));
+    if (tabs.length !== state.tabs.length) {
+      const activeTabId = tabs.some((tab) => tab.id === state.activeTabId) ? state.activeTabId : 'home';
+      useWorkspaceStore.setState({ tabs, activeTabId });
+      return;
+    }
   }
   if (!workspaceSessionHydrated) return;
   if (state.tabs === prev.tabs && state.activeTabId === prev.activeTabId) return;
