@@ -222,6 +222,7 @@ npm run tauri build
 
 - **自动化检查（`ci.yml`）**：每次 push 或 PR 到 `main` 时，在 `macos-latest`、`windows-latest`、`ubuntu-22.04` 三端自动执行 `npm run build`、`npm test`、`cargo fmt --check`、`cargo clippy` 与 `cargo test`。
 - **多平台安装包构建（`release.yml`）**：推送版本标签（`v*`）或手动触发 `workflow_dispatch`，自动构建 **macOS Apple Silicon (`.dmg`)**、**macOS Intel (`.dmg`)**、**Windows x64 (`.msi` & `-setup.exe`)** 与 **Ubuntu x64 (`.deb` & `.AppImage`)**。
+- **应用内更新**：[配置更新签名](docs/signed-updates.md#配置更新签名)后，发布工作流会将更新清单和安装包一起上传到 GitHub Releases。
 
 ---
 

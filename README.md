@@ -222,6 +222,7 @@ GitTree ships with cross-platform workflows in [`.github/workflows/`](.github/wo
 
 - **Automated CI (`ci.yml`)**: Runs `npm run build`, `npm test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` on `macos-latest`, `windows-latest`, and `ubuntu-22.04` for every push/PR to `main`.
 - **Multi-Platform Installer Build (`release.yml`)**: Builds native installers for **macOS Apple Silicon (`.dmg`)**, **macOS Intel (`.dmg`)**, **Windows x64 (`.msi` & `-setup.exe`)**, and **Ubuntu x64 (`.deb` & `.AppImage`)** on version tag push (`v*`) or manual `workflow_dispatch`.
+- **In-app updates**: With [update signing](docs/signed-updates.md) enabled, the release workflow publishes the update manifest alongside the installers on GitHub Releases.
 
 ---
 

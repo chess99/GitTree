@@ -39,6 +39,7 @@ describe('UpdateModal', () => {
 
     render(<UpdateModal />);
 
+    expect(screen.queryByRole('button', { name: '安装并重启' })).toBeNull();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('当前版本 v1.1.1 → 最新版本 v1.1.2')).toBeInTheDocument();
     expect(screen.getByText('- Added update notification')).toBeInTheDocument();
@@ -59,5 +60,26 @@ describe('UpdateModal', () => {
     fireEvent.click(screen.getByRole('button', { name: '跳过此版本' }));
     expect(useWorkspaceStore.getState().skippedUpdateVersion).toBe('1.1.2');
     expect(useWorkspaceStore.getState().isUpdateModalOpen).toBe(false);
+  });
+
+  it('installs only on confirmation and keeps manual download after a failure', async () => {
+    const info = useWorkspaceStore.getState().updateInfo!;
+    useWorkspaceStore.setState({ updateInfo: { ...info, canInstall: true } });
+    mockedInvoke.mockRejectedValueOnce(new Error('invalid signature'));
+    render(<UpdateModal />);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    const install = screen.getByRole('button', { name: '安装并重启' });
+    fireEvent.click(install);
+    expect(mockedInvoke).toHaveBeenCalledWith('install_update', {
+      version: '1.1.2',
+      progress: expect.objectContaining({ onmessage: expect.any(Function) }),
+    });
+    const channel = mockedInvoke.mock.calls[0][1] as { progress: { onmessage: (n: number) => void } };
+    act(() => channel.progress.onmessage(47));
+    expect(install).toHaveTextContent('47%');
+    expect(install).toBeDisabled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(install).toBeEnabled());
+    expect(screen.getByRole('button', { name: '前往 GitHub 下载' })).toBeEnabled();
   });
 });

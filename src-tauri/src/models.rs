@@ -426,6 +426,7 @@ pub struct DiagnosticsInfo {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheckResult {
     pub has_update: bool,
+    pub can_install: bool,
     pub current_version: String,
     pub latest_version: String,
     pub release_name: Option<String>,

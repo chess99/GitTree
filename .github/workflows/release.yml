@@ -18,6 +18,11 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GITTREE_UPDATE_PUBLIC_KEY: >-
+    ${{ github.repository == 'yuandaowang/GitTree' && startsWith(github.ref, 'refs/tags/v') &&
+        !contains(github.ref_name, '-') && vars.GITTREE_UPDATE_PUBLIC_KEY || '' }}
+
 jobs:
   build:
     name: Build (${{ matrix.label }})
@@ -29,12 +34,12 @@ jobs:
           - label: macOS Apple Silicon (M-series)
             runner: macos-latest
             target: aarch64-apple-darwin
-            bundles: dmg
+            bundles: app,dmg
             artifact: GitTree-macos-arm64
           - label: macOS Intel (x86_64)
             runner: macos-latest
             target: x86_64-apple-darwin
-            bundles: dmg
+            bundles: app,dmg
             artifact: GitTree-macos-intel
           - label: Windows (x64)
             runner: windows-latest
@@ -112,6 +117,13 @@ jobs:
             trap - EXIT
           done
 
+      - name: Package macOS app for signed updates
+        if: startsWith(matrix.runner, 'macos') && env.GITTREE_UPDATE_PUBLIC_KEY != ''
+        working-directory: src-tauri/target/${{ matrix.target }}/release/bundle/macos
+        run: |
+          dmg=(../dmg/*.dmg)
+          COPYFILE_DISABLE=1 tar -czf "$(basename "${dmg[0]}" .dmg).app.tar.gz" GitTree.app
+
       - name: Check SignPath configuration
         id: signpath-config
         if: matrix.runner == 'windows-latest'
@@ -167,6 +179,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
             src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
@@ -202,8 +215,20 @@ jobs:
       - name: Download all platform installers
         uses: actions/download-artifact@v4
         with:
+          pattern: "!*-unsigned"
           path: release-artifacts
           merge-multiple: true
+
+      - name: Install locked Tauri CLI
+        if: env.GITTREE_UPDATE_PUBLIC_KEY != ''
+        run: npm ci --ignore-scripts
+
+      - name: Sign final installers and create update manifest
+        if: env.GITTREE_UPDATE_PUBLIC_KEY != ''
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node .github/scripts/sign-updates.mjs
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -214,6 +239,8 @@ jobs:
           body_path: release-notes.md
           generate_release_notes: false
           files: |
+            release-artifacts/latest.json
+            release-artifacts/**/*.app.tar.gz
             release-artifacts/**/*.dmg
             release-artifacts/**/*.msi
             release-artifacts/**/*.exe

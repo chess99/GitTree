@@ -207,6 +207,7 @@ export interface DiagnosticsInfo {
 
 export interface UpdateCheckResult {
   hasUpdate: boolean;
+  canInstall?: boolean;
   currentVersion: string;
   latestVersion: string;
   releaseName?: string | null;

@@ -19,7 +19,14 @@ struct SemVer {
 }
 
 #[derive(Debug, Deserialize)]
+struct ReleaseAsset {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub(crate) struct GitHubReleasePayload {
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
     pub tag_name: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -128,6 +135,7 @@ pub(crate) fn evaluate_release(
     if payload.draft || payload.prerelease {
         return Ok(UpdateCheckResult {
             has_update: false,
+            can_install: false,
             current_version: current,
             latest_version: latest,
             release_name: payload.name.filter(|s| !s.trim().is_empty()),
@@ -142,6 +150,13 @@ pub(crate) fn evaluate_release(
 
     Ok(UpdateCheckResult {
         has_update,
+        can_install: has_update
+            && update_public_key().is_some()
+            && payload
+                .assets
+                .iter()
+                .any(|asset| asset.name == "latest.json")
+            && payload.tag_name == format!("v{latest}"),
         current_version: current,
         latest_version: latest,
         release_name: payload
@@ -203,9 +218,103 @@ pub async fn check_github_latest_release(
     evaluate_release(current_version, payload)
 }
 
+pub(crate) fn update_public_key() -> Option<&'static str> {
+    option_env!("GITTREE_UPDATE_PUBLIC_KEY").filter(|key| !key.is_empty())
+}
+
+fn download_prefix(version: &str) -> Result<String, String> {
+    if !version.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+        || is_newer_version(env!("CARGO_PKG_VERSION"), version) != Some(true)
+    {
+        return Err("Expected a newer stable version".into());
+    }
+    Ok(format!("{GITHUB_RELEASES_URL_PREFIX}download/v{version}/"))
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: tauri::AppHandle,
+    version: String,
+    progress: tauri::ipc::Channel<u8>,
+) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = INSTALL.try_lock().map_err(|_| "Update already running")?;
+    update_public_key().ok_or("Update signing key unavailable")?;
+
+    // Pin both requests to the release the user reviewed, even if latest changes.
+    let prefix = download_prefix(&version)?;
+    let endpoint = tauri::Url::parse(&format!("{prefix}latest.json")).map_err(|e| e.to_string())?;
+    let mut update = app
+        .updater_builder()
+        .endpoints(vec![endpoint])
+        .and_then(|builder| builder.timeout(Duration::from_secs(15)).build())
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("No update available")?;
+    if update.version != version || !update.download_url.as_str().starts_with(&prefix) {
+        return Err("Unexpected update version or download URL".into());
+    }
+    update.timeout = Some(Duration::from_secs(300));
+    let mut downloaded = 0_u64;
+    let mut last = 0;
+    update
+        .download_and_install(
+            |chunk, total| {
+                downloaded += chunk as u64;
+                if let Some(size) = total.filter(|&size| size > 0) {
+                    let percent = (downloaded.saturating_mul(100) / size).min(100) as u8;
+                    if percent > last {
+                        let _ = progress.send(percent);
+                        last = percent;
+                    }
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_requires_both_a_manifest_and_an_embedded_key() {
+        for asset in ["GitTree.dmg", "latest.json"] {
+            let payload = serde_json::from_value(serde_json::json!({
+                "tag_name": "v2.0.0",
+                "html_url": "https://github.com/yuandaowang/GitTree/releases/tag/v2.0.0",
+                "assets": [{"name": asset}]
+            }))
+            .unwrap();
+            assert_eq!(
+                evaluate_release("1.0.0", payload).unwrap().can_install,
+                asset == "latest.json" && update_public_key().is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn installation_requires_a_newer_stable_release() {
+        for invalid in [
+            "0.0.1",
+            env!("CARGO_PKG_VERSION"),
+            "9.0.0-beta",
+            "9.0.0/../evil",
+            "9.0.0+build",
+        ] {
+            assert!(download_prefix(invalid).is_err());
+        }
+        assert_eq!(
+            download_prefix("999.0.0").unwrap(),
+            "https://github.com/yuandaowang/GitTree/releases/download/v999.0.0/"
+        );
+    }
 
     #[test]
     fn semver_comparison_handles_v_prefix_and_ordering() {
@@ -255,6 +364,7 @@ mod tests {
                 published_at: None,
                 draft: true,
                 prerelease: false,
+                assets: vec![],
             },
         )
         .expect("draft evaluates");
@@ -271,6 +381,7 @@ mod tests {
                 published_at: Some("2026-12-01T00:00:00Z".to_string()),
                 draft: false,
                 prerelease: false,
+                assets: vec![],
             },
         )
         .expect("release evaluates");
