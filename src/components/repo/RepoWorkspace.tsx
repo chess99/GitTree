@@ -124,7 +124,7 @@ export function RepoWorkspace({ project, repoPath }: RepoWorkspaceProps) {
 
       {/* Main Body: Sidebar + Active View */}
       <div className="flex-1 flex overflow-hidden min-h-0">
-        <RepoSidebar width={sidebarWidth} />
+        <RepoSidebar width={sidebarWidth} trusted={project.trusted} />
 
         <SplitResizer
           orientation="vertical"

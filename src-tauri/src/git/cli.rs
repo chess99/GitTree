@@ -786,6 +786,28 @@ impl GitCli {
         Self::run_git(repo_path, &args, timeout)
     }
 
+    pub fn fetch_all<'a>(
+        repo_path: &Path,
+        prune: bool,
+        timeout: impl Into<Execution<'a>>,
+    ) -> GitExecResult {
+        let remotes = match super::GitReader::get_remotes(repo_path) {
+            Ok(remotes) => remotes,
+            Err(err) => return invalid_input(err),
+        };
+        match remotes.as_slice() {
+            [] => invalid_input("No remotes configured".into()),
+            [remote] => Self::fetch_with_options(repo_path, &remote.name, prune, timeout),
+            _ => {
+                let mut args = vec!["fetch", "--all"];
+                if prune {
+                    args.push("--prune");
+                }
+                Self::run_git(repo_path, &args, timeout)
+            }
+        }
+    }
+
     pub fn pull(
         repo_path: &Path,
         remote: &str,
@@ -825,6 +847,8 @@ impl GitCli {
             args.push("--rebase");
         } else if ff_only {
             args.push("--ff-only");
+        } else {
+            args.extend(["--no-rebase", "--ff"]);
         }
         args.push("--");
         args.push(remote);

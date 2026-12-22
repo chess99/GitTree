@@ -27,6 +27,7 @@ import { useRepoTransferring } from '../../stores/useTransferStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { confirmDialog } from '../../stores/useConfirmStore';
 import { isProtectedBranch } from '../../lib/protectedBranch';
+import { splitRemoteBranch } from '../../lib/gitRemote';
 
 export interface BranchContextTarget {
   branch: BranchInfo;
@@ -208,9 +209,9 @@ export function BranchContextMenu({ target, onClose }: BranchContextMenuProps) {
     if (!target) return null;
     const { branch } = target;
 
-    const slashIdx = branch.name.indexOf('/');
-    const remoteName = slashIdx > 0 ? branch.name.slice(0, slashIdx) : 'origin';
-    const remoteBranchShort = slashIdx > 0 ? branch.name.slice(slashIdx + 1) : branch.name;
+    const source = splitRemoteBranch(branch.name, useRepoStore.getState().remotes);
+    const remoteName = source?.remote ?? branch.name.split('/')[0];
+    const remoteBranchShort = source?.branch ?? branch.name.slice(remoteName.length + 1);
     const remoteBranches = branches.filter((b) => b.isRemote);
     const submenuAnchorClass =
       typeof window !== 'undefined' && position.left + 440 > window.innerWidth

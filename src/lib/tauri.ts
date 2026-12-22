@@ -183,7 +183,7 @@ export const tauriApi = {
   // Git Write/Network Operations (via controlled git CLI)
   autoFetchProjects: () => invoke<Project[]>('auto_fetch_projects'),
   gitFetch: (repoPath: string, remote?: string, prune?: boolean) =>
-    runTransfer('fetch_interactive', { repoPath, remote: remote ?? 'origin', prune }),
+    runTransfer('fetch_interactive', { repoPath, remote, prune }),
   silentFetch: (repoPath: string, remote?: string, prune?: boolean) =>
     invoke<GitExecResult>('git_fetch', { repoPath, remote: remote ?? 'origin', prune }),
   gitPull: (
@@ -191,7 +191,8 @@ export const tauriApi = {
     remote?: string,
     branch?: string,
     rebase?: boolean,
-    ffOnly?: boolean
+    ffOnly?: boolean,
+    expectedBranch?: string
   ) =>
     runTransfer('pull', {
       repoPath,
@@ -199,6 +200,7 @@ export const tauriApi = {
       branch,
       rebase: rebase ?? false,
       ffOnly: ffOnly ?? false,
+      expectedBranch,
     }),
   gitPush: (
     repoPath: string,

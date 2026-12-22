@@ -872,20 +872,22 @@ pub async fn git_fetch_interactive(
     progress: Progress,
     state: State<'_, AppState>,
     repo_path: String,
-    remote: String,
+    remote: Option<String>,
     prune: Option<bool>,
 ) -> Result<GitExecResult, String> {
     let settings = state.store.load_settings();
     let use_prune = prune.unwrap_or(settings.fetch_prune);
     let path = PathBuf::from(&repo_path);
     let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
-    run_trusted_git(&state, &repo_path, move || {
-        GitCli::fetch_with_options(&path, &remote, use_prune, transfer)
+    run_trusted_git(&state, &repo_path, move || match remote {
+        Some(name) => GitCli::fetch_with_options(&path, &name, use_prune, transfer),
+        None => GitCli::fetch_all(&path, use_prune, transfer),
     })
     .await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn git_pull(
     progress: Progress,
     state: State<'_, AppState>,
@@ -894,10 +896,14 @@ pub async fn git_pull(
     branch: Option<String>,
     rebase: bool,
     ff_only: Option<bool>,
+    expected_branch: Option<String>,
 ) -> Result<GitExecResult, String> {
     let path = PathBuf::from(&repo_path);
     let ff = ff_only.unwrap_or(false);
     let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
+    if expected_branch.is_some() && current_branch_name(&path) != expected_branch {
+        return Err("The current branch changed. Reopen Pull to review its destination.".into());
+    }
     run_trusted_git(&state, &repo_path, move || {
         GitCli::pull_with_timeout(&path, &remote, branch.as_deref(), rebase, ff, transfer)
     })

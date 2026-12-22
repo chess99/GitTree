@@ -215,7 +215,8 @@ export const ProjectCard = React.memo(function ProjectCard({
         project.localPath,
         remote,
         undefined,
-        defaultPullRebase
+        defaultPullRebase,
+        !defaultPullRebase
       );
       if (res.transferNotice && !res.success) {
         toast(res.transferNotice);

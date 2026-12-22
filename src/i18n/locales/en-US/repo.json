@@ -21,6 +21,7 @@
     "push": "Push",
     "pushTooltip": "Push to remote",
     "fetch": "Fetch",
+    "fetchAll": "Fetch All",
     "fetchTooltip": "Fetch from all remotes",
     "branch": "Branch",
     "branchTooltip": "Create, switch, merge, or delete branches",
@@ -57,6 +58,8 @@
     "reloadTooltip": "Reload Repository Status"
   },
   "sidebar": {
+    "fetchRemote": "Fetch from {{name}}",
+    "fetchRemoteHint": "Right-click to fetch from {{name}}",
     "workspace": "Workspace",
     "fileStatus": "File Status",
     "historyGraph": "History / Graph",
@@ -400,8 +403,14 @@
     "pull": {
       "title": "Pull Remote Changes",
       "remote": "Remote",
-      "branch": "Branch to pull",
-      "rebase": "Rebase instead of merge (`git pull --rebase`)",
+      "current": "Local branch to update",
+      "branch": "Remote branch",
+      "tracked": "Tracking branch",
+      "search": "Search or enter a remote branch",
+      "strategy": "Integration method",
+      "ffOnly": "Fast-forward only",
+      "merge": "Merge",
+      "rebase": "Rebase",
       "submit": "Pull",
       "submitting": "Pulling..."
     },

@@ -17,6 +17,7 @@ import type {
 import { tauriApi } from '../lib/tauri';
 import { UNCOMMITTED_COMMIT_ID } from '../lib/commitGraph';
 import { historyWasRewritten } from '../lib/forcePush';
+import { pullSource } from '../lib/gitRemote';
 import { isNonRepo } from '../lib/projectStatus';
 import { useWorkspaceStore } from './useWorkspaceStore';
 import i18n from '../i18n';
@@ -256,8 +257,8 @@ interface RepoState {
   lastCmdResult: (GitExecResult & { commandLabel: string; timestamp: string }) | null;
   clearCmdResult: () => void;
 
-  doFetch: () => Promise<void>;
-  doPull: (remote?: string, branch?: string, rebase?: boolean) => Promise<boolean>;
+  doFetch: (remote?: string) => Promise<void>;
+  doPull: (remote: string, branch: string, rebase: boolean, ffOnly?: boolean) => Promise<boolean>;
   doPush: (
     remote?: string,
     branch?: string,
@@ -1822,7 +1823,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
         : state.sessions[targetRepoPath]?.remotes;
     if (!remotes || remotes.length === 0) return;
 
-    const remoteName = resolveRemoteName(remotes);
+    const branches = state.currentRepoPath === targetRepoPath
+      ? state.branches
+      : state.sessions[targetRepoPath]?.branches;
+    const remoteName = pullSource(branches?.find((branch) => branch.isCurrent), remotes).remote;
     inFlightSilentFetches.add(targetRepoPath);
     try {
       const res = await tauriApi.silentFetch(targetRepoPath, remoteName);
@@ -1850,12 +1854,17 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     }
   },
 
-  doFetch: async () => {
-    const { currentRepoPath } = get();
+  doFetch: async (remote) => {
+    const { currentRepoPath, remotes } = get();
     if (!currentRepoPath) return;
-
+    if (!remotes.length) {
+      toast.error(i18n.t('dashboard:toast.noRemote'));
+      return;
+    }
+    const source = remote ?? (remotes.length === 1 ? remotes[0].name : undefined);
+    const prune = useWorkspaceStore.getState().settings.fetchPrune;
     try {
-      const res = await tauriApi.gitFetch(currentRepoPath);
+      const res = await tauriApi.gitFetch(currentRepoPath, source, prune);
       if (get().currentRepoPath !== currentRepoPath) {
         invalidateBackgroundRepo(currentRepoPath);
         return;
@@ -1863,18 +1872,17 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       set({
         lastCmdResult: {
           ...res,
-          commandLabel: 'git fetch --prune origin',
+          commandLabel: `git fetch ${prune ? '--prune ' : ''}${source ?? '--all'}`,
           timestamp: new Date().toLocaleTimeString(),
         },
       });
+      // Some remotes may have completed even if another failed or was cancelled.
+      await get().loadRepoData({ silent: true });
+      syncDashboardCard(currentRepoPath);
       if (res.transferNotice && !res.success) {
         toast(res.transferNotice);
-        return;
-      }
-      if (res.success) {
+      } else if (res.success) {
         toast.success(i18n.t('repo:toast.fetchDone'));
-        await get().loadRepoData();
-        syncDashboardCard(currentRepoPath);
       } else {
         toast.error(i18n.t('repo:toast.fetchFailed', { error: res.stderr }));
       }
@@ -1883,12 +1891,13 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     }
   },
 
-  doPull: async (remote = 'origin', branch, rebase = false) => {
+  doPull: async (remote, branch, rebase, ffOnly = false) => {
     const { currentRepoPath } = get();
     if (!currentRepoPath) return false;
 
     try {
-      const res = await tauriApi.gitPull(currentRepoPath, remote, branch, rebase);
+      const expectedBranch = get().branches.find((item) => item.isCurrent && !item.isRemote)?.name;
+      const res = await tauriApi.gitPull(currentRepoPath, remote, branch, rebase, ffOnly, expectedBranch);
       if (get().currentRepoPath !== currentRepoPath) {
         invalidateBackgroundRepo(currentRepoPath);
         return res.success;
@@ -1896,7 +1905,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       set({
         lastCmdResult: {
           ...res,
-          commandLabel: `git pull ${rebase ? '--rebase ' : ''}${remote}${branch ? ` ${branch}` : ''}`,
+          commandLabel: `git pull ${rebase ? '--rebase' : ffOnly ? '--ff-only' : '--no-rebase --ff'} ${remote} ${branch}`,
           timestamp: new Date().toLocaleTimeString(),
         },
       });

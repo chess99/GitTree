@@ -89,6 +89,8 @@ While SourceTree pioneered visual single-repo Git workflows, juggling dozens of 
 - **Git tasks**. Open the task menu in the tab bar to monitor pushes, pulls, fetches, clones and submodule transfers. If Git goes quiet, you can keep waiting or cancel. After an interrupted single-branch push, GitTree checks the remote commit when the target is unambiguous. Use **Check again** to verify without pushing again.
 
 ### 2. Multi-Tab Single-Repository Workspace
+
+- **Multiple remotes**. Manual and bulk fetch update all remotes. Right-click a remote in the sidebar to fetch just that remote. Background fetch prefers the tracked remote. Pull defaults to the tracked branch and offers a searchable branch field and fast-forward only, merge, and rebase strategies.
 - **Persistent Browser-Style Tabs**: Fixed Home tab + independent repository, worktree, or submodule tabs (`⌘1~9` to switch, `⌘W` to close, right-click context menu to pin or bulk-close) preserving each workspace's view mode, commit draft, and diff selection.
 - **Workspace, Diff, Hunk / Line Staging & Interactive Conflict Editor**:
   - Split **Unstaged** (including untracked) & **Staged** file lists with batch Stage/Unstage/Discard, `.gitignore` rules, and disk deletion.
@@ -117,7 +119,7 @@ While SourceTree pioneered visual single-repo Git workflows, juggling dozens of 
 
 ### 4. Rich Settings & Developer Ergonomics
 - **General**: Interface language (`System` / `English` / `简体中文`), Appearance (`System` / `Light` / `Dark`), **8 Theme Accent Colors** with live preview, and discard confirmation toggle.
-- **Git & Sync**: Global `user.name` / `user.email` (`~/.gitconfig`) editor, local status polling interval, independent background auto-fetch schedule, `--prune` toggle, default Pull mode (`Merge` vs `Rebase`), **Protected Branches** rules (glob support), and Git network command timeout.
+- **Git & Sync**: Global `user.name` / `user.email` (`~/.gitconfig`) editor, local status polling interval, independent background auto-fetch schedule, `--prune` toggle, default Pull mode (fast-forward only or rebase), **Protected Branches** rules (glob support), and Git network command timeout.
 - **Tools & Directories**: Separate **Default Terminal** (`Terminal`, `iTerm2`, `Warp`, `Ghostty` on macOS; `Windows Terminal`, `PowerShell`, `Git Bash`, `CMD` on Windows; `GNOME Terminal`, `Konsole`, `Alacritty`, `Kitty`, `Warp`, `Ghostty` on Linux) and **Default Code Editor** (`VS Code`, `Cursor`, `Zed`, `IntelliJ IDEA`, `System Default`), default clone path, scan depth (`1–5`), and startup scan.
 - **Workspace & Data**: Default Diff mode/font size/truncation threshold, Commit Graph page size, **JSON Backup Export/Import** (preserving favorites & labels), and **Environment Diagnostics** (`git --version`, `SSH_AUTH_SOCK`, data directory, and secret-redacted **Diagnostics JSON Export**).
 

@@ -21,6 +21,7 @@
     "push": "推送",
     "pushTooltip": "推送本地提交到远程",
     "fetch": "抓取",
+    "fetchAll": "抓取全部",
     "fetchTooltip": "抓取全部远程更新 (Fetch)",
     "branch": "分支",
     "branchTooltip": "创建、切换、合并或删除分支",
@@ -57,6 +58,8 @@
     "reloadTooltip": "重新加载仓库状态"
   },
   "sidebar": {
+    "fetchRemote": "从 {{name}} 抓取",
+    "fetchRemoteHint": "右键可单独抓取 {{name}}",
     "workspace": "工作区",
     "fileStatus": "文件状态",
     "historyGraph": "提交历史 / 图谱",
@@ -400,8 +403,14 @@
     "pull": {
       "title": "拉取远程更新 (Pull)",
       "remote": "远程仓库",
-      "branch": "目标分支",
-      "rebase": "使用变基代替合并 (`git pull --rebase`)",
+      "current": "将更新的本地分支",
+      "branch": "远程分支",
+      "tracked": "当前跟踪分支",
+      "search": "搜索或输入远程分支名",
+      "strategy": "合并方式",
+      "ffOnly": "仅快进（Fast-forward only）",
+      "merge": "合并（Merge）",
+      "rebase": "变基（Rebase）",
       "submit": "立即拉取",
       "submitting": "拉取中..."
     },
