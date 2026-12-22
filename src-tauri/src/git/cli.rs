@@ -2961,37 +2961,49 @@ mod tests {
         );
     }
 
+    fn init_reset_repo(path: &std::path::Path) -> (git2::Repository, git2::Oid) {
+        let repo = git2::Repository::init(path).unwrap();
+        let mut config = repo.config().unwrap();
+        config.set_str("user.name", "Tester").unwrap();
+        config.set_str("user.email", "test@example.com").unwrap();
+        config.set_bool("core.autocrlf", false).unwrap();
+        for version in ["first", "second"] {
+            std::fs::write(path.join("example.txt"), version).unwrap();
+            assert!(GitCli::stage_file(path, "example.txt").success);
+            assert!(GitCli::commit(path, version, false).success);
+        }
+        let target = repo
+            .head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .parent_id(0)
+            .unwrap();
+        (repo, target)
+    }
+
+    #[test]
+    fn reset_keep_preserves_head_and_conflicting_local_edits() {
+        let temp = tempdir().unwrap();
+        let path = temp.path();
+        let (repo, target) = init_reset_repo(path);
+        let head = repo.head().unwrap().target().unwrap();
+        let file = path.join("example.txt");
+        std::fs::write(&file, "local edit").unwrap();
+
+        let blocked = GitCli::reset_to_commit(path, &target.to_string(), "keep");
+        assert!(!blocked.success);
+        assert_eq!(repo.head().unwrap().target(), Some(head));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edit");
+    }
+
     #[test]
     fn reset_moves_head_and_updates_index_and_worktree_by_mode() {
         for mode in ["soft", "mixed", "hard", "keep"] {
             let temp = tempdir().unwrap();
             let path = temp.path();
-            let repo = git2::Repository::init(path).unwrap();
-            let mut config = repo.config().unwrap();
-            config.set_str("user.name", "Tester").unwrap();
-            config.set_str("user.email", "test@example.com").unwrap();
-            config.set_bool("core.autocrlf", false).unwrap();
+            let (repo, target) = init_reset_repo(path);
             let file = path.join("example.txt");
-            for version in ["first", "second"] {
-                std::fs::write(&file, version).unwrap();
-                assert!(GitCli::stage_file(path, "example.txt").success);
-                assert!(GitCli::commit(path, version, false).success);
-            }
-            let target = repo
-                .head()
-                .unwrap()
-                .peel_to_commit()
-                .unwrap()
-                .parent_id(0)
-                .unwrap();
-            if mode == "keep" {
-                std::fs::write(&file, "local edit").unwrap();
-                let blocked = GitCli::reset_to_commit(path, &target.to_string(), mode);
-                assert!(!blocked.success);
-                assert_ne!(repo.head().unwrap().target(), Some(target));
-                assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edit");
-                std::fs::write(&file, "second").unwrap();
-            }
             let result = GitCli::reset_to_commit(path, &target.to_string(), mode);
             assert!(result.success, "{mode}: {}", result.stderr);
             assert_eq!(repo.head().unwrap().target(), Some(target));
