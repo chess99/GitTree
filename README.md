@@ -26,7 +26,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/yuandaowang/GitTree/releases/latest"><strong>Download v1.1.6</strong></a>
+  <a href="https://github.com/yuandaowang/GitTree/releases/latest"><strong>Download v1.1.7</strong></a>
   &nbsp;·&nbsp;
   <a href="#why-gittree-over-sourcetree">Why GitTree over SourceTree?</a>
   &nbsp;·&nbsp;
