@@ -1,3 +1,5 @@
+import { TransferDialog } from '../../common/TransferPanel';
+import { useTransferStore } from '../../../stores/useTransferStore';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -7,6 +9,8 @@ import { useEscapeKey } from '../../../hooks/useEscapeKey';
 import { Download, X } from 'lucide-react';
 
 export function PullModal() {
+  const repoPath = useRepoStore(s => s.currentRepoPath);
+  const task = useTransferStore(s => s.tasks.find(item => item.operation === 'pull' && item.path === repoPath && !item.finished));
   const { t } = useTranslation(['repo', 'common']);
   const { activeModal, setActiveModal, doPull, executingCmd, branches, remotes } = useRepoStore(
     useShallow((s) => ({
@@ -37,11 +41,13 @@ export function PullModal() {
   useEscapeKey(activeModal === 'pull', () => setActiveModal(null));
 
   if (activeModal !== 'pull') return null;
+  if (task) return <TransferDialog task={task} onClose={() => setActiveModal(null)} />;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const ok = await doPull(remote, branch.trim() || undefined, rebase);
-    if (ok) setActiveModal(null);
+    const state = useRepoStore.getState();
+    if (ok && state.currentRepoPath === repoPath && state.activeModal === 'pull') setActiveModal(null);
   };
 
   return (

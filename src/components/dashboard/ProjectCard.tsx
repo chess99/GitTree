@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '../../types';
+import { useTransferStore } from '../../stores/useTransferStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { confirmProjectRemoval } from '../../lib/projectRemoval';
 import { Tooltip } from '../common/Tooltip';
@@ -106,6 +107,7 @@ export const ProjectCard = React.memo(function ProjectCard({
   );
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const transferring = useTransferStore(s => s.tasks.some(task => task.path === project.localPath && !task.finished));
   const [syncAction, setSyncAction] = useState<'pull' | 'push' | null>(null);
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState(project.description ?? '');
@@ -215,8 +217,10 @@ export const ProjectCard = React.memo(function ProjectCard({
         undefined,
         defaultPullRebase
       );
-      if (res.success) {
-        toast.success(t('dashboard:toast.quickPullDone', { name: project.name }));
+      if (res.transferNotice && !res.success) {
+        toast(res.transferNotice);
+      } else if (res.success) {
+        toast.success(res.transferNotice ?? t('dashboard:toast.quickPullDone', { name: project.name }));
         await refreshSingleProject(project.id, true);
       } else {
         toast.error(t('dashboard:toast.quickPullFailed', { error: res.stderr || res.stdout }));
@@ -243,8 +247,10 @@ export const ProjectCard = React.memo(function ProjectCard({
         return;
       }
       const res = await tauriApi.gitPush(project.localPath, remote);
-      if (res.success) {
-        toast.success(t('dashboard:toast.quickPushDone', { name: project.name }));
+      if (res.transferNotice && !res.success) {
+        toast(res.transferNotice);
+      } else if (res.success) {
+        toast.success(res.transferNotice ?? t('dashboard:toast.quickPushDone', { name: project.name }));
         await refreshSingleProject(project.id, true);
       } else {
         toast.error(t('dashboard:toast.quickPushFailed', { error: res.stderr || res.stdout }));
@@ -1164,7 +1170,7 @@ export const ProjectCard = React.memo(function ProjectCard({
             <Tooltip content={t('dashboard:card.quickPullTooltip')}>
               <button
                 type="button"
-                disabled={syncAction !== null}
+                disabled={transferring || syncAction !== null}
                 onClick={(e) => void handleQuickPull(e)}
                 onDoubleClick={(e) => e.stopPropagation()}
                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 text-[10px] font-semibold disabled:opacity-50 transition-colors"
@@ -1179,7 +1185,7 @@ export const ProjectCard = React.memo(function ProjectCard({
             <Tooltip content={t('dashboard:card.quickPushTooltip')}>
               <button
                 type="button"
-                disabled={syncAction !== null}
+                disabled={transferring || syncAction !== null}
                 onClick={(e) => void handleQuickPush(e)}
                 onDoubleClick={(e) => e.stopPropagation()}
                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 hover:bg-teal-500/25 text-[10px] font-semibold disabled:opacity-50 transition-colors"

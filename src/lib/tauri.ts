@@ -1,3 +1,4 @@
+import { runTransfer } from '../stores/useTransferStore';
 import { Channel, invoke, Resource } from '@tauri-apps/api/core';
 import type {
   Project,
@@ -67,13 +68,13 @@ export const tauriApi = {
     invoke<Project[]>('import_sourcetree_projects', { selectedPaths, customPath }),
   pickSourcetreeFile: () => invoke<string | null>('pick_sourcetree_file'),
   gitClone: (url: string, targetDir: string, recurseSubmodules = false) =>
-    invoke<Project>('git_clone', { url, targetDir, recurseSubmodules }),
+    runTransfer('clone', { url, targetDir, recurseSubmodules }),
   getSubmodules: (repoPath: string) => invoke<SubmoduleInfo[]>('get_submodules', { repoPath }),
   gitSubmoduleUpdate: (repoPath: string, init: boolean, remote: boolean, path?: string) =>
-    invoke<GitExecResult>('git_submodule_update', { repoPath, init, remote, path }),
+    runTransfer('submodule_update', { repoPath, init, remote, path }),
   gitSubmoduleSync: (repoPath: string) => invoke<GitExecResult>('git_submodule_sync', { repoPath }),
   gitSubmoduleAdd: (repoPath: string, url: string, path: string) =>
-    invoke<GitExecResult>('git_submodule_add', { repoPath, url, path }),
+    runTransfer('submodule_add', { repoPath, url, path }),
   gitSubmoduleRemove: (repoPath: string, path: string) =>
     invoke<void>('git_submodule_remove', { repoPath, path }),
 
@@ -182,6 +183,8 @@ export const tauriApi = {
   // Git Write/Network Operations (via controlled git CLI)
   autoFetchProjects: () => invoke<Project[]>('auto_fetch_projects'),
   gitFetch: (repoPath: string, remote?: string, prune?: boolean) =>
+    runTransfer('fetch_interactive', { repoPath, remote: remote ?? 'origin', prune }),
+  silentFetch: (repoPath: string, remote?: string, prune?: boolean) =>
     invoke<GitExecResult>('git_fetch', { repoPath, remote: remote ?? 'origin', prune }),
   gitPull: (
     repoPath: string,
@@ -190,7 +193,7 @@ export const tauriApi = {
     rebase?: boolean,
     ffOnly?: boolean
   ) =>
-    invoke<GitExecResult>('git_pull', {
+    runTransfer('pull', {
       repoPath,
       remote: remote ?? 'origin',
       branch,
@@ -205,7 +208,7 @@ export const tauriApi = {
     forceWithLease?: boolean,
     confirmBranch?: string
   ) =>
-    invoke<GitExecResult>('git_push', {
+    runTransfer('push', {
       repoPath,
       remote: remote ?? 'origin',
       branch,
@@ -347,7 +350,7 @@ export const tauriApi = {
   ) =>
     invoke<GitExecResult>('git_create_tag', { repoPath, tagName, message, targetCommit }),
   gitPushTag: (repoPath: string, remote?: string, tagName?: string) =>
-    invoke<GitExecResult>('git_push_tag', { repoPath, remote: remote ?? 'origin', tagName }),
+    runTransfer('push_tag', { repoPath, remote: remote ?? 'origin', tagName }),
   gitDeleteTag: (repoPath: string, tagName: string) =>
     invoke<GitExecResult>('git_delete_tag', { repoPath, tagName }),
   gitDeleteRemoteTag: (repoPath: string, remote?: string, tagName?: string) =>

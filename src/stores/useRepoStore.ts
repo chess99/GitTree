@@ -318,6 +318,14 @@ function resolveRemoteName(remotes: RemoteInfo[], explicit?: string): string {
   return remotes.find((r) => r.name === 'origin')?.name ?? remotes[0]?.name ?? 'origin';
 }
 
+function invalidateBackgroundRepo(repoPath: string) {
+  syncDashboardCard(repoPath);
+  useRepoStore.setState(s => {
+    const session = s.sessions[repoPath];
+    return session ? { sessions: { ...s.sessions, [repoPath]: { ...session, lastFetchedAt: 0 } } } : {};
+  });
+}
+
 function syncDashboardCard(repoPath: string) {
   void useWorkspaceStore.getState().refreshSingleProjectByPath(repoPath);
 }
@@ -958,11 +966,13 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const { currentRepoPath, remotes } = get();
     if (!currentRepoPath) return false;
     const targetRemote = resolveRemoteName(remotes, remote);
-    set({ executingCmd: true });
     try {
       const res = await tauriApi.gitPushTag(currentRepoPath, targetRemote, tagName);
+      if (get().currentRepoPath !== currentRepoPath) {
+        invalidateBackgroundRepo(currentRepoPath);
+        return res.success;
+      }
       set({
-        executingCmd: false,
         lastCmdResult: {
           ...res,
           commandLabel: tagName
@@ -971,6 +981,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
           timestamp: new Date().toLocaleTimeString(),
         },
       });
+      if (res.transferNotice && !res.success) {
+        toast(res.transferNotice);
+        return false;
+      }
       if (res.success) {
         toast.success(
           tagName
@@ -982,7 +996,6 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       toast.error(i18n.t('repo:toast.pushTagFailed', { error: res.stderr }));
       return false;
     } catch (e: unknown) {
-      set({ executingCmd: false });
       toast.error(i18n.t('repo:toast.pushTagError', { error: String(e) }));
       return false;
     }
@@ -1812,7 +1825,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const remoteName = resolveRemoteName(remotes);
     inFlightSilentFetches.add(targetRepoPath);
     try {
-      const res = await tauriApi.gitFetch(targetRepoPath, remoteName);
+      const res = await tauriApi.silentFetch(targetRepoPath, remoteName);
       if (!res.success) return;
 
       if (get().currentRepoPath === targetRepoPath) {
@@ -1841,17 +1854,23 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const { currentRepoPath } = get();
     if (!currentRepoPath) return;
 
-    set({ executingCmd: true });
     try {
       const res = await tauriApi.gitFetch(currentRepoPath);
+      if (get().currentRepoPath !== currentRepoPath) {
+        invalidateBackgroundRepo(currentRepoPath);
+        return;
+      }
       set({
-        executingCmd: false,
         lastCmdResult: {
           ...res,
           commandLabel: 'git fetch --prune origin',
           timestamp: new Date().toLocaleTimeString(),
         },
       });
+      if (res.transferNotice && !res.success) {
+        toast(res.transferNotice);
+        return;
+      }
       if (res.success) {
         toast.success(i18n.t('repo:toast.fetchDone'));
         await get().loadRepoData();
@@ -1861,7 +1880,6 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       }
     } catch (e: unknown) {
       toast.error(i18n.t('repo:toast.fetchError', { error: String(e) }));
-      set({ executingCmd: false });
     }
   },
 
@@ -1869,17 +1887,23 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const { currentRepoPath } = get();
     if (!currentRepoPath) return false;
 
-    set({ executingCmd: true });
     try {
       const res = await tauriApi.gitPull(currentRepoPath, remote, branch, rebase);
+      if (get().currentRepoPath !== currentRepoPath) {
+        invalidateBackgroundRepo(currentRepoPath);
+        return res.success;
+      }
       set({
-        executingCmd: false,
         lastCmdResult: {
           ...res,
           commandLabel: `git pull ${rebase ? '--rebase ' : ''}${remote}${branch ? ` ${branch}` : ''}`,
           timestamp: new Date().toLocaleTimeString(),
         },
       });
+      if (res.transferNotice && !res.success) {
+        toast(res.transferNotice);
+        return false;
+      }
       if (res.success) {
         toast.success(i18n.t('repo:toast.pullDone'));
         await get().loadRepoData();
@@ -1890,7 +1914,6 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       return false;
     } catch (e: unknown) {
       toast.error(i18n.t('repo:toast.pullError', { error: String(e) }));
-      set({ executingCmd: false });
       return false;
     }
   },
@@ -1899,7 +1922,6 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const { currentRepoPath } = get();
     if (!currentRepoPath) return false;
 
-    set({ executingCmd: true });
     try {
       const res = await tauriApi.gitPush(
         currentRepoPath,
@@ -1909,16 +1931,23 @@ export const useRepoStore = create<RepoState>((set, get) => ({
         forceWithLease,
         confirmBranch
       );
+      if (get().currentRepoPath !== currentRepoPath) {
+        invalidateBackgroundRepo(currentRepoPath);
+        return res.success;
+      }
       set({
-        executingCmd: false,
         lastCmdResult: {
           ...res,
           commandLabel: `git push ${forceWithLease ? '--force-with-lease ' : ''}${setUpstream ? '-u ' : ''}${remote}${branch ? ` ${branch}` : ''}`,
           timestamp: new Date().toLocaleTimeString(),
         },
       });
+      if (res.transferNotice && !res.success) {
+        toast(res.transferNotice);
+        return false;
+      }
       if (res.success) {
-        toast.success(i18n.t('repo:toast.pushDone'));
+        toast.success(res.transferNotice ?? i18n.t('repo:toast.pushDone'));
         await get().loadRepoData();
         syncDashboardCard(currentRepoPath);
         return true;
@@ -1926,6 +1955,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       const rejected = /non-fast-forward|\[rejected\]/i.test(res.stderr);
       if (rejected && !forceWithLease) {
         const reflog = await tauriApi.getReflog(currentRepoPath, 10).catch(() => []);
+        if (get().currentRepoPath !== currentRepoPath || get().activeModal !== 'push') {
+          toast.error(i18n.t('repo:toast.pushFailed', { error: res.stderr }));
+          return false;
+        }
         if (historyWasRewritten(reflog)) {
           toast.error(i18n.t('repo:toast.pushRejected'));
           set({ activeModal: 'push', pushPreset: { remote, branch, forceWithLease: true } });
@@ -1938,7 +1971,6 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       return false;
     } catch (e: unknown) {
       toast.error(i18n.t('repo:toast.pushError', { error: String(e) }));
-      set({ executingCmd: false });
       return false;
     }
   },

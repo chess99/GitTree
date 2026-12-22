@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
+import { CloneCancelled } from '../../stores/useTransferStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { tauriApi } from '../../lib/tauri';
 import {
@@ -283,11 +284,13 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
 
     setIsCloning(true);
     try {
-      const project = await tauriApi.gitClone(url, fullTarget, recurseSubmodules);
+      const cloning = tauriApi.gitClone(url, fullTarget, recurseSubmodules);
+      onClose();
+      const project = await cloning;
       await loadProjects();
       toast.success(t('dashboard:addModal.clone.successToast', { name: project.name }));
-      onClose();
     } catch (err: unknown) {
+      if (err instanceof CloneCancelled) return;
       toast.error(t('dashboard:toast.cloneFailed', { error: String(err) }));
     } finally {
       setIsCloning(false);

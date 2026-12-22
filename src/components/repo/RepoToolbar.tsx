@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
+import { useTransferStore } from '../../stores/useTransferStore';
 import { useRepoStore } from '../../stores/useRepoStore';
 import { confirmDialog } from '../../stores/useConfirmStore';
 import type { Project } from '../../types';
@@ -35,13 +36,14 @@ interface RepoToolbarProps {
 
 export function RepoToolbar({ project, repoPath }: RepoToolbarProps) {
   const effectiveRepoPath = repoPath || project.localPath;
+  const transfer = useTransferStore(s => s.tasks.find(task => task.path === effectiveRepoPath && !task.finished));
   const { t } = useTranslation(['repo', 'dashboard']);
   const {
     files,
     branches,
     quickUndoCandidate,
     doFetch,
-    executingCmd,
+    executingCmd: executingLocal,
     loadRepoData,
     setActiveModal,
     setViewMode,
@@ -64,6 +66,7 @@ export function RepoToolbar({ project, repoPath }: RepoToolbarProps) {
     }))
   );
 
+  const executingCmd = executingLocal || Boolean(transfer);
   const [undoMenuOpen, setUndoMenuOpen] = useState(false);
   const undoMenuRef = useRef<HTMLDivElement>(null);
 
@@ -249,7 +252,7 @@ export function RepoToolbar({ project, repoPath }: RepoToolbarProps) {
           className="flex flex-col items-center justify-center px-3 py-1 rounded-md text-[11px] font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200/50 dark:hover:bg-gray-800/50 transition-colors disabled:opacity-40"
           title={repoTrusted ? t('repo:toolbar.fetchTooltip') : t('repo:trust.blocked')}
         >
-          <RefreshCw className={`w-4 h-4 mb-0.5 ${executingCmd ? 'animate-spin text-teal-600' : ''}`} />
+          <RefreshCw className={`w-4 h-4 mb-0.5 ${transfer?.operation === 'fetch_interactive' ? 'animate-spin text-teal-600' : ''}`} />
           <span>{t('repo:toolbar.fetch')}</span>
         </button>
 

@@ -94,6 +94,7 @@
   "protectedBranches": "Protected branches",
   "protectedBranchesDesc": "Comma-separated. A safe force push of these branches asks you to type the branch name. release/* matches release/1.2.",
   "gitTimeout": "Git Network Command Timeout",
+  "gitTimeoutHint": "Limits automatic fetches and remote checks. Manual transfers show a reminder after this initial wait, then after 120 seconds without further output.",
   "gitTimeoutOptions": {
     "15": "15 seconds",
     "30": "30 seconds (Recommended)",
