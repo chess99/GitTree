@@ -4,6 +4,8 @@ import type {
   Project,
   BranchInfo,
   RemoteInfo,
+  ResetMode,
+  ResetPreview,
   TagInfo,
   StashInfo,
   StashDiff,
@@ -308,10 +310,17 @@ export const tauriApi = {
     invoke<GitExecResult>('git_cherry_pick', { repoPath, commitId }),
   gitRevertCommit: (repoPath: string, commitId: string, mainline?: number) =>
     invoke<GitExecResult>('git_revert_commit', { repoPath, commitId, mainline }),
+  previewRemoteReset: (repoPath: string, remoteBranch: string) =>
+    invoke<ResetPreview>('preview_remote_reset', { repoPath, remoteBranch }),
+  gitResetToRemote: (
+    repoPath: string, snapshot: ResetPreview['snapshot'], mode: ResetMode, backup: boolean, confirmBranch?: string
+  ) => invoke<{ result: GitExecResult; backupBranch: string | null }>('git_reset_to_remote', {
+    repoPath, snapshot, mode, backup, confirmBranch,
+  }),
   gitResetToCommit: (
     repoPath: string,
     commitId: string,
-    mode: 'soft' | 'mixed' | 'hard',
+    mode: ResetMode,
     confirmBranch?: string
   ) => invoke<GitExecResult>('git_reset_to_commit', { repoPath, commitId, mode, confirmBranch }),
   gitRebase: (repoPath: string, upstream: string, confirmBranch?: string) =>

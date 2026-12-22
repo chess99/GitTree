@@ -1715,6 +1715,7 @@ impl GitCli {
         let flag = match mode {
             "soft" => "--soft",
             "mixed" => "--mixed",
+            "keep" => "--keep",
             "hard" => "--hard",
             other => {
                 return GitExecResult {
@@ -2962,7 +2963,7 @@ mod tests {
 
     #[test]
     fn reset_moves_head_and_updates_index_and_worktree_by_mode() {
-        for mode in ["soft", "mixed", "hard"] {
+        for mode in ["soft", "mixed", "hard", "keep"] {
             let temp = tempdir().unwrap();
             let path = temp.path();
             let repo = git2::Repository::init(path).unwrap();
@@ -2983,6 +2984,14 @@ mod tests {
                 .unwrap()
                 .parent_id(0)
                 .unwrap();
+            if mode == "keep" {
+                std::fs::write(&file, "local edit").unwrap();
+                let blocked = GitCli::reset_to_commit(path, &target.to_string(), mode);
+                assert!(!blocked.success);
+                assert_ne!(repo.head().unwrap().target(), Some(target));
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edit");
+                std::fs::write(&file, "second").unwrap();
+            }
             let result = GitCli::reset_to_commit(path, &target.to_string(), mode);
             assert!(result.success, "{mode}: {}", result.stderr);
             assert_eq!(repo.head().unwrap().target(), Some(target));
@@ -2998,7 +3007,11 @@ mod tests {
             );
             assert_eq!(
                 std::fs::read_to_string(&file).unwrap(),
-                if mode == "hard" { "first" } else { "second" }
+                if matches!(mode, "hard" | "keep") {
+                    "first"
+                } else {
+                    "second"
+                }
             );
         }
     }

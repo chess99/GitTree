@@ -133,6 +133,11 @@ function PullForm({ path, close }: { path: string; close: () => void }) {
     return ref && ref.remote === remote ? [ref.branch] : [];
   });
   const tracked = current?.upstream === `${remote}/${branch}`;
+  const rewritten = useWorkspaceStore((s) => {
+    const status = s.projects.find((p) => p.localPath === path)?.gitStatus;
+    return tracked && status?.upstreamRewrite && status.currentBranch === current?.name &&
+      status.upstream === current?.upstream;
+  });
   const disabled = executing || transferring || !current || !remotes.some((r) => r.name === remote) || !branch.trim();
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -178,6 +183,15 @@ function PullForm({ path, close }: { path: string; close: () => void }) {
             </div>
             <BranchPicker key={remote} value={branch} options={options} onChange={(value) => setSelection({ remote, branch: value })} />
           </div>
+          {rewritten && (
+            <div className="flex justify-between gap-2 rounded-lg bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+              <strong>{t('repo:remoteReset.rewritten')}</strong>
+              <button type="button" className="font-semibold underline"
+                onClick={() => useRepoStore.getState().openRemoteReset(`${remote}/${branch}`)}>
+                {t('repo:remoteReset.review')}
+              </button>
+            </div>
+          )}
           <label className="block space-y-1.5">
             <span className="font-medium">{t('repo:dialogs.pull.strategy')}</span>
             <select className={field} value={strategy} onChange={(event) => setStrategy(event.target.value)}>

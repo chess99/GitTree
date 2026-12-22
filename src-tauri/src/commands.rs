@@ -1258,6 +1258,50 @@ pub async fn git_revert_commit(
 }
 
 #[tauri::command]
+pub async fn preview_remote_reset(
+    state: State<'_, AppState>,
+    repo_path: String,
+    remote_branch: String,
+) -> Result<crate::git::reset::ResetPreview, String> {
+    ensure_registered_repo(&state, &repo_path)?;
+    tokio::task::spawn_blocking(move || {
+        crate::git::reset::preview(Path::new(&repo_path), &remote_branch)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn git_reset_to_remote(
+    state: State<'_, AppState>,
+    repo_path: String,
+    snapshot: crate::git::reset::ResetSnapshot,
+    mode: String,
+    backup: bool,
+    confirm_branch: Option<String>,
+) -> Result<crate::git::reset::ResetResult, String> {
+    let path = PathBuf::from(&repo_path);
+    let reservation = Transfer::reserve(&path, Progress::new(|_| Ok(())))?;
+    if (!backup
+        || crate::models::is_protected_branch(
+            &snapshot.local_branch,
+            &state.store.load_settings().protected_branches,
+        ))
+        && confirm_branch.as_deref() != Some(snapshot.local_branch.as_str())
+    {
+        return Err(format!(
+            "Type the branch name to confirm this change to {}",
+            snapshot.local_branch
+        ));
+    }
+    run_trusted_git(&state, &repo_path, move || {
+        let _reservation = reservation;
+        crate::git::reset::reset_to_remote(&path, &snapshot, &mode, backup)
+    })
+    .await?
+}
+
+#[tauri::command]
 pub async fn git_reset_to_commit(
     state: State<'_, AppState>,
     repo_path: String,
@@ -1265,11 +1309,13 @@ pub async fn git_reset_to_commit(
     mode: String,
     confirm_branch: Option<String>,
 ) -> Result<GitExecResult, String> {
-    if mode == "hard" {
+    if mode == "hard" || mode == "keep" {
         confirm_protected_branch(&state, &repo_path, confirm_branch.as_deref())?;
     }
     let path = PathBuf::from(&repo_path);
+    let reservation = Transfer::reserve(&path, Progress::new(|_| Ok(())))?;
     run_trusted_git(&state, &repo_path, move || {
+        let _reservation = reservation;
         GitCli::reset_to_commit(&path, &commit_id, &mode)
     })
     .await

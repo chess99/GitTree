@@ -8,6 +8,7 @@ import {
   GitCommit,
   GitMerge,
   RefreshCw,
+  RotateCcw,
   Download,
   Upload,
   Edit2,
@@ -224,7 +225,7 @@ export function BranchContextMenu({ target, onClose }: BranchContextMenuProps) {
         role="menu"
         onContextMenu={(e) => e.preventDefault()}
         style={{ left: `${position.left}px`, top: `${position.top}px` }}
-        className="fixed z-50 min-w-56 py-1 rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl text-xs select-none"
+        className="fixed z-50 min-w-56 max-w-sm py-1 rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl text-xs select-none"
       >
         {/* 1. Checkout & Locate */}
         {branch.isRemote ? (
@@ -471,7 +472,18 @@ export function BranchContextMenu({ target, onClose }: BranchContextMenuProps) {
 
         <MenuSeparator />
 
-        {/* 4. Rename / Delete */}
+        {/* 4. Reset / Rename / Delete */}
+        {branch.isRemote && (
+          <MenuItem
+            icon={<RotateCcw className="w-3.5 h-3.5 text-amber-600" />}
+            label={t('repo:sidebar.branchMenu.resetRemote', { current: currentBranchName, target: branch.name })}
+            disabled={executingCmd || !branches.some((b) => b.isCurrent && !b.isRemote)}
+            onClick={() => {
+              onClose();
+              useRepoStore.getState().openRemoteReset(branch.name);
+            }}
+          />
+        )}
         {!branch.isRemote && (
           <>
             <MenuItem
@@ -663,7 +675,7 @@ function MenuItem({
       }`}
     >
       <span className="shrink-0">{icon}</span>
-      <span className="truncate flex-1">{label}</span>
+      <span title={label} className="truncate flex-1">{label}</span>
     </button>
   );
 }

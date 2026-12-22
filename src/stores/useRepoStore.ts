@@ -10,6 +10,7 @@ import type {
   GraphNode,
   ReflogEntry,
   RemoteInfo,
+  ResetMode,
   StashInfo,
   TagInfo,
   WorktreeInfo,
@@ -153,7 +154,7 @@ interface RepoState {
   revertCommit: (commitId: string, mainline?: number) => Promise<boolean>;
   resetToCommit: (
     commitId: string,
-    mode: 'soft' | 'mixed' | 'hard',
+    mode: ResetMode,
     confirmBranch?: string
   ) => Promise<boolean>;
   rebaseOnto: (upstream: string, confirmBranch?: string) => Promise<boolean>;
@@ -218,6 +219,7 @@ interface RepoState {
 
   // Remote Dialogs & Operation logs
   activeModal:
+    | 'remoteReset'
     | 'pull'
     | 'push'
     | 'branch'
@@ -232,6 +234,7 @@ interface RepoState {
     | null;
   setActiveModal: (
     m:
+      | 'remoteReset'
       | 'pull'
       | 'push'
       | 'branch'
@@ -245,6 +248,9 @@ interface RepoState {
       | 'remote'
       | null
   ) => void;
+  resetTarget: string | null;
+  resetComparison: { base: string; head: string; showCommits: boolean } | null;
+  openRemoteReset: (target: string) => void;
   pushPreset: { remote?: string; branch?: string; forceWithLease?: boolean } | null;
   openPushModal: (preset?: { remote?: string; branch?: string }) => void;
   stashPresetIndex: number | null;
@@ -304,8 +310,7 @@ function saveCurrentSession(state: RepoState): Record<string, RepoSessionSnapsho
 
 const inFlightSilentFetches = new Set<string>();
 
-function isRepoPathTrusted(repoPath: string): boolean {
-  const ws = useWorkspaceStore.getState();
+export function isRepoPathTrusted(repoPath: string, ws = useWorkspaceStore.getState()): boolean {
   const matchingTab = ws.tabs.find((t) => t.repoPath === repoPath);
   const owner =
     (matchingTab?.projectId
@@ -391,6 +396,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     set({
       sessions: updatedSessions,
       currentRepoPath: nextRepoPath,
+      ...(state.resetTarget ? { activeModal: null, resetTarget: null, resetComparison: null } : {}),
       viewMode: restored.viewMode,
       selectedFilePath: restored.selectedFilePath,
       selectedFileStaged: restored.selectedFileStaged,
@@ -863,7 +869,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
 
   resetToCommit: async (
     commitId: string,
-    mode: 'soft' | 'mixed' | 'hard',
+    mode: ResetMode,
     confirmBranch?: string
   ) => {
     const { currentRepoPath } = get();
@@ -1315,6 +1321,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   isCommitting: false,
 
   activeModal: null,
+  resetTarget: null,
+  resetComparison: null,
+  openRemoteReset: (resetTarget) => set({ activeModal: 'remoteReset', resetTarget, resetComparison: null }),
   pushPreset: null,
   stashPresetIndex: null,
   rebaseBaseCommitId: null,
@@ -1324,6 +1333,8 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       activeModal === null
         ? {
             activeModal: null,
+            resetTarget: null,
+            resetComparison: null,
             pushPreset: null,
             stashPresetIndex: null,
             rebaseBaseCommitId: null,
@@ -1909,14 +1920,15 @@ export const useRepoStore = create<RepoState>((set, get) => ({
           timestamp: new Date().toLocaleTimeString(),
         },
       });
+      // Pull may have fetched a rewritten upstream even if integration failed.
+      await get().loadRepoData({ silent: !res.success });
+      syncDashboardCard(currentRepoPath);
       if (res.transferNotice && !res.success) {
         toast(res.transferNotice);
         return false;
       }
       if (res.success) {
         toast.success(i18n.t('repo:toast.pullDone'));
-        await get().loadRepoData();
-        syncDashboardCard(currentRepoPath);
         return true;
       }
       toast.error(i18n.t('repo:toast.pullFailed', { error: res.stderr }));

@@ -5,6 +5,7 @@ pub mod insights;
 pub mod pool;
 pub mod push_check;
 pub mod reader;
+pub mod reset;
 pub mod transfer;
 
 pub use cli::GitCli;

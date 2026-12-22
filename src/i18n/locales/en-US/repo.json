@@ -57,6 +57,34 @@
     "terminalTooltip": "Open Repository in Terminal",
     "reloadTooltip": "Reload Repository Status"
   },
+  "remoteReset": {
+    "title": "Reset to remote branch",
+    "local": "Local branch",
+    "target": "Remote snapshot",
+    "distance": "{{ahead}} local-only · {{behind}} remote-only",
+    "rewritten": "Remote history rewritten",
+    "review": "Review",
+    "skipped": "Remote history was rewritten. Review this branch individually.",
+    "previous": "Local commits outside the previous remote history ({{sha}}): {{count}}",
+    "migrate": "Keep a backup and cherry-pick the commits you need after resetting.",
+    "reviewLocal": "Review local commits",
+    "unknown": "These branches have diverged. Review the differences before resetting.",
+    "same": "Both branches already point to the same commit.",
+    "inProgress": "Finish the current Git operation first.",
+    "dirty": "{{count}} changed files. Stash your work before aligning. A backup branch saves committed history only.",
+    "mode": "Reset mode",
+    "keep": "Keep · Update files, stop on conflicting edits",
+    "soft": "Soft · Keep the index and working files",
+    "mixed": "Mixed · Keep working files and clear staging",
+    "hard": "Hard · Replace the index and working files",
+    "backup": "Create a local backup branch before resetting",
+    "saved": "Backup created at {{name}}",
+    "confirm": "Type {{name}} to confirm the reset",
+    "submit": "Reset local branch",
+    "noBranch": "Check out a local branch first.",
+    "unavailable": "Unable to read the target. Fetch and try again. {{error}}",
+    "changed": "Repository state changed. Refresh this preview before resetting."
+  },
   "sidebar": {
     "fetchRemote": "Fetch from {{name}}",
     "fetchRemoteHint": "Right-click to fetch from {{name}}",
@@ -111,6 +139,7 @@
     "branchCheckoutTooltip": "{{name}} (Double-click to checkout)",
     "confirmCheckoutRemote": "Create and checkout local branch \"{{local}}\" tracking \"{{remote}}\"?",
     "branchMenu": {
+      "resetRemote": "Reset {{current}} to {{target}}…",
       "checkout": "Checkout \"{{name}}\"",
       "checkoutRemote": "Checkout \"{{local}}\" (Track Remote)...",
       "locateCommit": "Jump to Latest Commit",
@@ -365,6 +394,7 @@
       "resetSubmenu": "Reset Current Branch to This Commit",
       "resetSoft": "Soft — Keep All Local Changes & Staged",
       "resetMixed": "Mixed — Keep Working Changes, Unstage",
+      "resetKeep": "Keep — Stop on conflicting local edits",
       "resetHard": "Hard — Discard All Local Changes!",
       "copySubmenu": "Copy",
       "copyShortSha": "Copy Short SHA ({{sha}})",
@@ -378,6 +408,7 @@
       "confirmRevert": "Create a new commit reverting changes from \"{{sha}}\" ({{summary}})?",
       "confirmResetSoft": "Soft reset branch \"{{branch}}\" to \"{{sha}}\"? Your index and working files will be kept.",
       "confirmResetMixed": "Mixed reset branch \"{{branch}}\" to \"{{sha}}\"? Working files will be kept unstaged.",
+      "confirmResetKeep": "Reset {{branch}} to {{sha}} and update working files? Git stops if local edits conflict.",
       "confirmResetHard": "HARD reset branch \"{{branch}}\" to \"{{sha}}\"? ALL uncommitted changes and commits after it will be permanently lost!"
     },
     "prompt": {

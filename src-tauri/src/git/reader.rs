@@ -374,6 +374,7 @@ impl GitReader {
         let mut unpushed_commits = 0;
         let mut behind_commits = 0;
         let mut upstream_name = None;
+        let mut upstream_rewrite = None;
 
         if let Some(ref branch_name) = current_branch {
             if let Ok(branch) = repo.find_branch(branch_name, BranchType::Local) {
@@ -389,6 +390,16 @@ impl GitReader {
                         {
                             unpushed_commits = ahead;
                             behind_commits = behind;
+                            if ahead > 0 {
+                                upstream_rewrite = upstream.get().name().and_then(|reference| {
+                                    super::reset::detect_rewrite(
+                                        &repo,
+                                        reference,
+                                        local_oid,
+                                        upstream_oid,
+                                    )
+                                });
+                            }
                         }
                     }
                 }
@@ -502,6 +513,7 @@ impl GitReader {
             current_branch,
             unpushed_commits,
             behind_commits,
+            upstream_rewrite,
             uncommitted_files,
             has_remote,
             upstream: upstream_name,
