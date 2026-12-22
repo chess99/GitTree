@@ -1706,7 +1706,7 @@ impl GitCli {
         };
         Self::run_git(
             repo_path,
-            &["reset", flag, "--", commit_id],
+            &["reset", flag, commit_id, "--"],
             Duration::from_secs(15),
         )
     }
@@ -2934,6 +2934,49 @@ mod tests {
             file_path.exists(),
             "stop_tracking should keep working tree file"
         );
+    }
+
+    #[test]
+    fn reset_moves_head_and_updates_index_and_worktree_by_mode() {
+        for mode in ["soft", "mixed", "hard"] {
+            let temp = tempdir().unwrap();
+            let path = temp.path();
+            let repo = git2::Repository::init(path).unwrap();
+            let mut config = repo.config().unwrap();
+            config.set_str("user.name", "Tester").unwrap();
+            config.set_str("user.email", "test@example.com").unwrap();
+            config.set_bool("core.autocrlf", false).unwrap();
+            let file = path.join("example.txt");
+            for version in ["first", "second"] {
+                std::fs::write(&file, version).unwrap();
+                assert!(GitCli::stage_file(path, "example.txt").success);
+                assert!(GitCli::commit(path, version, false).success);
+            }
+            let target = repo
+                .head()
+                .unwrap()
+                .peel_to_commit()
+                .unwrap()
+                .parent_id(0)
+                .unwrap();
+            let result = GitCli::reset_to_commit(path, &target.to_string(), mode);
+            assert!(result.success, "{mode}: {}", result.stderr);
+            assert_eq!(repo.head().unwrap().target(), Some(target));
+            let index = repo
+                .index()
+                .unwrap()
+                .get_path(Path::new("example.txt"), 0)
+                .unwrap();
+            let staged = repo.find_blob(index.id).unwrap();
+            assert_eq!(
+                staged.content(),
+                if mode == "soft" { "second" } else { "first" }.as_bytes()
+            );
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                if mode == "hard" { "first" } else { "second" }
+            );
+        }
     }
 
     #[test]
