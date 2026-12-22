@@ -358,10 +358,10 @@ impl GitCli {
         })
     }
 
-    pub fn run_git(
+    pub fn run_git<'a>(
         repo_path: &Path,
         args: &[&str],
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
     ) -> GitExecResult {
         Self::run_git_internal(repo_path, args, None, &[], timeout)
     }
@@ -375,11 +375,11 @@ impl GitCli {
         Self::run_git_internal(repo_path, args, Some(stdin_data), &[], timeout)
     }
 
-    pub fn run_git_with_env(
+    pub fn run_git_with_env<'a>(
         repo_path: &Path,
         args: &[&str],
         extra_envs: &[(&str, &str)],
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
     ) -> GitExecResult {
         Self::run_git_internal(repo_path, args, None, extra_envs, timeout)
     }
@@ -389,12 +389,12 @@ impl GitCli {
         global_git_call_log().snapshot()
     }
 
-    fn run_git_internal(
+    fn run_git_internal<'a>(
         repo_path: &Path,
         args: &[&str],
         stdin_data: Option<&str>,
         extra_envs: &[(&str, &str)],
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
     ) -> GitExecResult {
         let started = Instant::now();
         let recorded_args: Vec<String> = args.iter().copied().map(sanitize_recorded_text).collect();
@@ -457,6 +457,10 @@ impl GitCli {
         let timeout = match execution {
             Execution::Timed(limit) => limit,
             Execution::Interactive(transfer) => {
+                let result = transfer.execute(&mut cmd);
+                return finish(result.code, result);
+            }
+            Execution::Cancellable(transfer) => {
                 let result = transfer.execute(&mut cmd);
                 return finish(result.code, result);
             }
@@ -574,10 +578,10 @@ impl GitCli {
 
     /// Clone into `target_dir`, creating its parent first. `recurse_submodules` also
     /// checks out every submodule.
-    pub fn clone_repo_with_timeout(
+    pub fn clone_repo_with_timeout<'a>(
         url: &str,
         target_dir: &Path,
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
         recurse_submodules: bool,
     ) -> GitExecResult {
         let Some(parent) = target_dir.parent() else {
@@ -637,12 +641,12 @@ impl GitCli {
         )
     }
 
-    pub(crate) fn submodule_update_with_env(
+    pub(crate) fn submodule_update_with_env<'a>(
         repo_path: &Path,
         init: bool,
         remote: bool,
         path: Option<&str>,
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
         extra_envs: &[(&str, &str)],
     ) -> GitExecResult {
         if let Some(Err(err)) = path
@@ -688,11 +692,11 @@ impl GitCli {
         Self::submodule_add_with_env(repo_path, url, path, Duration::from_secs(120), &[])
     }
 
-    pub(crate) fn submodule_add_with_env(
+    pub(crate) fn submodule_add_with_env<'a>(
         repo_path: &Path,
         url: &str,
         path: &str,
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
         extra_envs: &[(&str, &str)],
     ) -> GitExecResult {
         let Ok(url) = Self::validate_remote_url(url) else {
@@ -764,11 +768,11 @@ impl GitCli {
         Self::fetch_with_options(repo_path, remote, true, Duration::from_secs(30))
     }
 
-    pub fn fetch_with_options(
+    pub fn fetch_with_options<'a>(
         repo_path: &Path,
         remote: &str,
         prune: bool,
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
     ) -> GitExecResult {
         let Ok(remote) = reject_option_token(remote) else {
             return invalid_input("Invalid remote name".to_string());
@@ -798,13 +802,13 @@ impl GitCli {
         )
     }
 
-    pub fn pull_with_timeout(
+    pub fn pull_with_timeout<'a>(
         repo_path: &Path,
         remote: &str,
         branch: Option<&str>,
         rebase: bool,
         ff_only: bool,
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
     ) -> GitExecResult {
         let Ok(remote) = reject_option_token(remote) else {
             return invalid_input("Invalid remote name".to_string());
@@ -832,13 +836,13 @@ impl GitCli {
 
     /// Push one branch. A forced push always uses `--force-with-lease`, plus
     /// `--force-if-includes` on Git 2.30 or newer.
-    pub fn push_with_options(
+    pub fn push_with_options<'a>(
         repo_path: &Path,
         remote: &str,
         branch: Option<&str>,
         set_upstream: bool,
         force_with_lease: bool,
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
     ) -> GitExecResult {
         let args = match push_arg_list(
             set_upstream,
@@ -1303,11 +1307,11 @@ impl GitCli {
         Self::push_tag_with_timeout(repo_path, remote, tag_name, Duration::from_secs(60))
     }
 
-    pub fn push_tag_with_timeout(
+    pub fn push_tag_with_timeout<'a>(
         repo_path: &Path,
         remote: &str,
         tag_name: Option<&str>,
-        timeout: impl Into<Execution>,
+        timeout: impl Into<Execution<'a>>,
     ) -> GitExecResult {
         let Ok(remote) = reject_option_token(remote) else {
             return invalid_input("Invalid remote name".to_string());

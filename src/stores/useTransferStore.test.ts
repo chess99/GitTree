@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   cancelTransfer,
   clearFinished,
+  hasActiveTransfer,
   isIdle,
   keepWaiting,
   parseProgress,
@@ -103,10 +104,35 @@ describe('Git transfers', () => {
     mocked.mockResolvedValueOnce(true);
     expect((await running).success).toBe(true);
     expect(tasks()[0].status).toBe('verified');
+    expect(hasActiveTransfer('/demo')).toBe(false);
     expect(mocked).toHaveBeenLastCalledWith('git_check_push', {
       repoPath: '/demo',
       target: interrupted.target,
+      progress: expect.objectContaining({ id: expect.any(Number) }),
+      timeoutSecs: 10,
     });
+  });
+
+  it('allows cancelling an in-flight push verification', async () => {
+    let finishCheck!: (result: boolean | null) => void;
+    mocked.mockResolvedValueOnce({ ...interrupted, code: -2 }).mockReturnValueOnce(
+      new Promise<boolean | null>((resolve) => {
+        finishCheck = resolve;
+      })
+    );
+    const running = runTransfer('push', args);
+    await vi.waitFor(() => expect(tasks()[0].status).toBe('checking'));
+    expect(hasActiveTransfer('/demo')).toBe(true);
+    expect(hasActiveTransfer('/other')).toBe(false);
+    const checkChannelId = tasks()[0].channelId;
+    mocked.mockResolvedValueOnce(true);
+    await cancelTransfer(tasks()[0].id);
+    expect(mocked).toHaveBeenLastCalledWith('cancel_git_transfer', { id: checkChannelId });
+    finishCheck(null);
+    const res = await running;
+    expect(res.success).toBe(false);
+    expect(tasks()[0].status).toBe('unknown');
+    expect(hasActiveTransfer('/demo')).toBe(false);
   });
 
   it('limits concurrent transfers and removes cancelled work from the queue', async () => {
@@ -139,6 +165,11 @@ describe('Git transfers', () => {
     expect(tasks()[0].status).toBe('different');
     mocked.mockResolvedValueOnce(true);
     expect(await recheck(tasks()[0])).toBe(true);
+    expect(mocked).toHaveBeenLastCalledWith('git_check_push', {
+      repoPath: '/demo',
+      target: interrupted.target,
+      progress: expect.objectContaining({ id: expect.any(Number) }),
+    });
     expect(mocked.mock.calls.filter(([cmd]) => cmd === 'git_push')).toHaveLength(1);
   });
 

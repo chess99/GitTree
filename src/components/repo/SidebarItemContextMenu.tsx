@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { StashInfo, TagInfo } from '../../types';
 import { useRepoStore } from '../../stores/useRepoStore';
+import { useRepoTransferring } from '../../stores/useTransferStore';
 import { confirmDialog } from '../../stores/useConfirmStore';
 
 export type SidebarItemContextTarget =
@@ -40,7 +41,8 @@ export function SidebarItemContextMenu({ target, onClose }: SidebarItemContextMe
     setViewMode,
     setSelectedCommitId,
     openStashModal,
-    executingCmd,
+    executingCmd: executingLocal,
+    currentRepoPath,
   } = useRepoStore(
     useShallow((s) => ({
       remotes: s.remotes,
@@ -54,8 +56,11 @@ export function SidebarItemContextMenu({ target, onClose }: SidebarItemContextMe
       setSelectedCommitId: s.setSelectedCommitId,
       openStashModal: s.openStashModal,
       executingCmd: s.executingCmd,
+      currentRepoPath: s.currentRepoPath,
     }))
   );
+  const transferring = useRepoTransferring(currentRepoPath);
+  const executingCmd = executingLocal || transferring;
 
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 0, top: 0 });

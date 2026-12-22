@@ -1085,13 +1085,21 @@ pub async fn git_push(
 
 #[tauri::command]
 pub async fn git_check_push(
+    progress: Progress,
     state: State<'_, AppState>,
     repo_path: String,
     target: Target,
+    timeout_secs: Option<u64>,
 ) -> Result<Option<bool>, String> {
-    let timeout = Duration::from_secs(state.store.load_settings().git_command_timeout_secs);
+    let configured = state.store.load_settings().git_command_timeout_secs.max(1);
+    let limit = timeout_secs.unwrap_or(configured).clamp(1, configured);
+    let timeout = Duration::from_secs(limit);
     let path = PathBuf::from(&repo_path);
-    run_trusted_git(&state, &repo_path, move || target.check(&path, timeout)).await
+    let transfer = Transfer::reserve_with_deadline(&path, progress, timeout)?;
+    run_trusted_git(&state, &repo_path, move || {
+        target.check_cancellable(&path, &transfer)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -6,6 +6,7 @@ import type { GitExecResult, SubmoduleInfo } from '../../types';
 import { tauriApi } from '../../lib/tauri';
 import { confirmDialog } from '../../stores/useConfirmStore';
 import { useRepoStore } from '../../stores/useRepoStore';
+import { useRepoTransferring } from '../../stores/useTransferStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 
 const STATUS_TONE: Record<SubmoduleInfo['status'], string> = {
@@ -26,7 +27,9 @@ export function SubmoduleSection() {
   const openSubmoduleTab = useWorkspaceStore((s) => s.openSubmoduleTab);
   const [expanded, setExpanded] = useState(false);
   const [modules, setModules] = useState<SubmoduleInfo[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [isBusy, setBusy] = useState(false);
+  const transferring = useRepoTransferring(currentRepoPath);
+  const busy = isBusy || transferring;
   const [adding, setAdding] = useState(false);
   const [url, setUrl] = useState('');
   const [path, setPath] = useState('');

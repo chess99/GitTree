@@ -1,5 +1,5 @@
 import { TransferDialog } from '../../common/TransferPanel';
-import { useTransferStore } from '../../../stores/useTransferStore';
+import { useRepoTransferring, useTransferStore } from '../../../stores/useTransferStore';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -11,8 +11,9 @@ import { Download, X } from 'lucide-react';
 export function PullModal() {
   const repoPath = useRepoStore(s => s.currentRepoPath);
   const task = useTransferStore(s => s.tasks.find(item => item.operation === 'pull' && item.path === repoPath && !item.finished));
+  const transferring = useRepoTransferring(repoPath);
   const { t } = useTranslation(['repo', 'common']);
-  const { activeModal, setActiveModal, doPull, executingCmd, branches, remotes } = useRepoStore(
+  const { activeModal, setActiveModal, doPull, executingCmd: executingLocal, branches, remotes } = useRepoStore(
     useShallow((s) => ({
       activeModal: s.activeModal,
       setActiveModal: s.setActiveModal,
@@ -22,6 +23,7 @@ export function PullModal() {
       remotes: s.remotes,
     }))
   );
+  const executingCmd = executingLocal || transferring;
   const defaultPullRebase = useWorkspaceStore((s) => s.settings.defaultPullRebase);
   const currentBranch = branches.find((b) => b.isCurrent && !b.isRemote)?.name || '';
   const defaultRemote =

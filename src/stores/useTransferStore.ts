@@ -55,6 +55,17 @@ export interface Transfer {
 
 export const useTransferStore = create<{ tasks: Transfer[] }>(() => ({ tasks: [] }));
 
+export function hasActiveTransfer(path: string | null | undefined): boolean {
+  if (!path) return false;
+  return useTransferStore.getState().tasks.some((task) => task.path === path && !task.finished);
+}
+
+export function useRepoTransferring(path: string | null | undefined): boolean {
+  return useTransferStore((s) =>
+    Boolean(path && s.tasks.some((task) => task.path === path && !task.finished))
+  );
+}
+
 function patch(id: number, changes: Partial<Transfer>) {
   useTransferStore.setState(({ tasks }) => ({
     tasks: tasks.map((task) => (task.id === id ? { ...task, ...changes } : task)),
@@ -100,14 +111,15 @@ export async function cancelTransfer(id: number) {
     return;
   }
   const task = useTransferStore.getState().tasks.find((item) => item.id === id);
-  if (!task || task.status !== 'running') return;
+  if (!task || (task.status !== 'running' && task.status !== 'checking')) return;
+  const previousStatus = task.status;
   patch(id, { status: 'cancelling' });
   try {
     if (!(await invoke<boolean>('cancel_git_transfer', { id: task.channelId })))
       throw new Error('Task no longer active');
   } catch {
     if (useTransferStore.getState().tasks.some((t) => t.id === id && t.status === 'cancelling')) {
-      patch(id, { status: 'running' });
+      patch(id, { status: previousStatus });
     }
   }
 }
@@ -147,10 +159,17 @@ function receive(id: number, line: string) {
 async function verify(
   id: number,
   repoPath: string,
-  target: Target
+  target: Target,
+  timeoutSecs?: number
 ): Promise<'verified' | 'different' | 'unknown'> {
-  patch(id, { status: 'checking', target, finished: undefined });
-  const match = await invoke<boolean | null>('git_check_push', { repoPath, target }).catch(() => null);
+  const progress = new Channel<string>();
+  patch(id, { status: 'checking', channelId: progress.id, target, finished: undefined });
+  const match = await invoke<boolean | null>('git_check_push', {
+    repoPath,
+    target,
+    progress,
+    ...(timeoutSecs !== undefined ? { timeoutSecs } : {}),
+  }).catch(() => null);
   const status: 'verified' | 'different' | 'unknown' =
     match === true ? 'verified' : match === false ? 'different' : 'unknown';
   patch(id, { status, finished: Date.now() });
@@ -158,8 +177,7 @@ async function verify(
 }
 
 export async function recheck(task: Transfer) {
-  if (!task.target || useTransferStore.getState().tasks.some((t) => t.path === task.path && !t.finished))
-    return false;
+  if (!task.target || hasActiveTransfer(task.path)) return false;
   return (await verify(task.id, task.path, task.target)) === 'verified';
 }
 
@@ -175,8 +193,8 @@ export function runTransfer(operation: Exclude<Operation, 'clone'>, args: Args):
 export async function runTransfer(operation: Operation, args: Args): Promise<Project | GitExecResult> {
   const path = args.repoPath ?? args.targetDir;
   if (!path) throw new Error('Missing transfer path');
+  if (hasActiveTransfer(path)) throw new Error(i18n.t('common:transfer.busy'));
   const { tasks } = useTransferStore.getState();
-  if (tasks.some((t) => t.path === path && !t.finished)) throw new Error(i18n.t('common:transfer.busy'));
   const id = ++nextId;
   const queued = inUse >= maxConcurrent;
   const started = Date.now();
@@ -227,7 +245,7 @@ export async function runTransfer(operation: Operation, args: Args): Promise<Pro
         result.stderr
       );
     if (operation === 'push' && interrupted && !/\[rejected\]|\[remote rejected\]/i.test(result.stderr)) {
-      const status = result.target ? await verify(id, path, result.target) : 'unknown';
+      const status = result.target ? await verify(id, path, result.target, 10) : 'unknown';
       if (!result.target) patch(id, { status, finished: Date.now() });
       const transferNotice = i18n.t(`common:transfer.${status}` as const);
       return { ...result, success: status === 'verified', transferNotice, stderr: transferNotice };

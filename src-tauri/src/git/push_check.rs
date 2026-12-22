@@ -1,5 +1,5 @@
 //! Reconcile an interrupted single-branch push without retrying the write.
-use super::GitCli;
+use super::{transfer::Transfer, GitCli};
 use crate::models::GitExecResult;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
@@ -81,18 +81,41 @@ impl Target {
     }
 
     pub fn check(&self, path: &Path, timeout: Duration) -> Option<bool> {
+        self.check_with(path, timeout, None)
+    }
+
+    pub fn check_cancellable(&self, path: &Path, transfer: &Transfer) -> Option<bool> {
+        self.check_with(path, Duration::ZERO, Some(transfer))
+    }
+
+    fn check_with(
+        &self,
+        path: &Path,
+        timeout: Duration,
+        transfer: Option<&Transfer>,
+    ) -> Option<bool> {
+        if transfer.is_some_and(Transfer::is_cancelled) {
+            return None;
+        }
         // Revalidate IPC input and refuse to verify against a moved local branch.
         let current = Self::snapshot(path, &self.remote, Some(&self.branch))?;
         if current.oid != self.oid {
             return None;
         }
         let reference = format!("refs/heads/{}", self.branch);
-        let result = GitCli::run_git(
-            path,
-            &["ls-remote", "--refs", "--", &self.remote, &reference],
-            timeout,
-        );
-        if !result.success {
+        let result = match transfer {
+            Some(t) => GitCli::run_git(
+                path,
+                &["ls-remote", "--refs", "--", &self.remote, &reference],
+                t,
+            ),
+            None => GitCli::run_git(
+                path,
+                &["ls-remote", "--refs", "--", &self.remote, &reference],
+                timeout,
+            ),
+        };
+        if !result.success || transfer.is_some_and(Transfer::is_cancelled) {
             return None;
         }
         let matches = result
@@ -102,19 +125,19 @@ impl Target {
         if matches {
             // Refresh the configured tracking ref through Git, without updating
             // FETCH_HEAD, changing the worktree or creating an upstream.
-            let _ = GitCli::run_git(
-                path,
-                &[
-                    "fetch",
-                    "--no-write-fetch-head",
-                    "--no-tags",
-                    "--no-recurse-submodules",
-                    "--",
-                    &self.remote,
-                    &reference,
-                ],
-                timeout,
-            );
+            let args = [
+                "fetch",
+                "--no-write-fetch-head",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--",
+                &self.remote,
+                &reference,
+            ];
+            let _ = match transfer {
+                Some(t) => GitCli::run_git(path, &args, t),
+                None => GitCli::run_git(path, &args, timeout),
+            };
         }
         Some(matches)
     }

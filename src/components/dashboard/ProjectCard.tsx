@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '../../types';
-import { useTransferStore } from '../../stores/useTransferStore';
+import { useRepoTransferring } from '../../stores/useTransferStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { confirmProjectRemoval } from '../../lib/projectRemoval';
 import { Tooltip } from '../common/Tooltip';
@@ -107,7 +107,7 @@ export const ProjectCard = React.memo(function ProjectCard({
   );
 
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const transferring = useTransferStore(s => s.tasks.some(task => task.path === project.localPath && !task.finished));
+  const transferring = useRepoTransferring(project.localPath);
   const [syncAction, setSyncAction] = useState<'pull' | 'push' | null>(null);
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState(project.description ?? '');

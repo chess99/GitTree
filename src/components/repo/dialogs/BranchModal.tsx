@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useRepoStore } from '../../../stores/useRepoStore';
+import { useRepoTransferring } from '../../../stores/useTransferStore';
 import { useWorkspaceStore } from '../../../stores/useWorkspaceStore';
 import { confirmDialog } from '../../../stores/useConfirmStore';
 import { isProtectedBranch } from '../../../lib/protectedBranch';
@@ -19,7 +20,8 @@ export function BranchModal() {
     deleteBranch,
     mergeBranch,
     renameBranch,
-    executingCmd,
+    executingCmd: executingLocal,
+    currentRepoPath,
   } = useRepoStore(
     useShallow((s) => ({
       activeModal: s.activeModal,
@@ -31,8 +33,11 @@ export function BranchModal() {
       mergeBranch: s.mergeBranch,
       renameBranch: s.renameBranch,
       executingCmd: s.executingCmd,
+      currentRepoPath: s.currentRepoPath,
     }))
   );
+  const transferring = useRepoTransferring(currentRepoPath);
+  const executingCmd = executingLocal || transferring;
 
   const [newBranchName, setNewBranchName] = useState('');
   const [checkoutNew, setCheckoutNew] = useState(true);
@@ -248,15 +253,17 @@ export function BranchModal() {
                       <>
                         <button
                           type="button"
+                          disabled={executingCmd}
                           onClick={() => void checkoutBranch(b.name)}
-                          className="px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 hover:bg-teal-600 hover:text-white font-medium transition-colors"
+                          className="px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 hover:bg-teal-600 hover:text-white font-medium transition-colors disabled:opacity-40"
                         >
                           {t('dialogs.branch.checkout')}
                         </button>
                         <button
                           type="button"
+                          disabled={executingCmd}
                           onClick={() => void handleMerge(b.name)}
-                          className="px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 hover:bg-blue-600 hover:text-white font-medium flex items-center gap-1 transition-colors"
+                          className="px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 hover:bg-blue-600 hover:text-white font-medium flex items-center gap-1 transition-colors disabled:opacity-40"
                           title={t('dialogs.branch.mergeTooltip', { name: b.name })}
                         >
                           <GitMerge className="w-3 h-3" />
@@ -266,11 +273,12 @@ export function BranchModal() {
                     )}
                     <button
                       type="button"
+                      disabled={executingCmd}
                       onClick={() => {
                         setRenamingBranch(b.name);
                         setRenameInput(b.name);
                       }}
-                      className="p-1 hover:text-teal-600 text-gray-400"
+                      className="p-1 hover:text-teal-600 text-gray-400 disabled:opacity-40"
                       title={t('dialogs.branch.renameTooltip')}
                     >
                       <Edit2 className="w-3.5 h-3.5" />
@@ -278,8 +286,9 @@ export function BranchModal() {
                     {!b.isCurrent && (
                       <button
                         type="button"
+                        disabled={executingCmd}
                         onClick={() => void handleDelete(b.name)}
-                        className="p-1 hover:text-rose-600 text-gray-400"
+                        className="p-1 hover:text-rose-600 text-gray-400 disabled:opacity-40"
                         title={t('dialogs.branch.deleteTooltip')}
                       >
                         <Trash2 className="w-3.5 h-3.5" />

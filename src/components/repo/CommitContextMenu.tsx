@@ -26,6 +26,7 @@ import {
 import type { BranchInfo, CommitInfo } from '../../types';
 import { isUncommittedNodeId } from '../../lib/commitGraph';
 import { useRepoStore } from '../../stores/useRepoStore';
+import { useRepoTransferring } from '../../stores/useTransferStore';
 import { confirmDialog } from '../../stores/useConfirmStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { isProtectedBranch } from '../../lib/protectedBranch';
@@ -69,7 +70,8 @@ export function CommitContextMenu({ target, onClose }: CommitContextMenuProps) {
     discardFiles,
     setViewMode,
     openStashModal,
-    executingCmd,
+    executingCmd: executingLocal,
+    currentRepoPath,
   } = useRepoStore(
     useShallow((s) => ({
       branches: s.branches,
@@ -90,8 +92,11 @@ export function CommitContextMenu({ target, onClose }: CommitContextMenuProps) {
       setViewMode: s.setViewMode,
       openStashModal: s.openStashModal,
       executingCmd: s.executingCmd,
+      currentRepoPath: s.currentRepoPath,
     }))
   );
+  const transferring = useRepoTransferring(currentRepoPath);
+  const executingCmd = executingLocal || transferring;
 
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 0, top: 0 });

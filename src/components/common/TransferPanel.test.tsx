@@ -41,3 +41,26 @@ it('shows a stalled transfer, keeps it running and clears only completed tasks',
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.getByRole('button', { name: 'Git 任务' })).toHaveAttribute('aria-expanded', 'false');
 });
+
+it('exposes the cancel button while verifying an interrupted push', () => {
+  const now = Date.now();
+  useTransferStore.setState({
+    tasks: [
+      {
+        id: 3,
+        channelId: 99,
+        operation: 'push',
+        path: '/example/project',
+        destination: 'origin/main',
+        status: 'checking',
+        phase: 'waiting',
+        lines: [],
+        started: now - 5000,
+        lastActivity: now - 1000,
+      },
+    ],
+  });
+  render(<TransferPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'Git 任务' }));
+  expect(screen.getByRole('button', { name: '取消任务' })).toBeEnabled();
+});

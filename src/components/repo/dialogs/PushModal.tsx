@@ -1,5 +1,5 @@
 import { TransferDialog } from '../../common/TransferPanel';
-import { useTransferStore } from '../../../stores/useTransferStore';
+import { useRepoTransferring, useTransferStore } from '../../../stores/useTransferStore';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -13,13 +13,14 @@ import { Upload, X } from 'lucide-react';
 
 export function PushModal() {
   const repoPath = useRepoStore(s => s.currentRepoPath);
+  const transferring = useRepoTransferring(repoPath);
   const [submitted, setSubmitted] = useState<number>();
   const task = useTransferStore(s => s.tasks.find(item =>
     item.operation === 'push' && item.path === repoPath &&
     (!item.finished || (item.id === submitted && ['different', 'unknown', 'verified'].includes(item.status)))
   ));
   const { t } = useTranslation(['repo', 'common']);
-  const { activeModal, setActiveModal, doPush, executingCmd, branches, remotes, pushPreset } =
+  const { activeModal, setActiveModal, doPush, executingCmd: executingLocal, branches, remotes, pushPreset } =
     useRepoStore(
       useShallow((s) => ({
         activeModal: s.activeModal,
@@ -34,6 +35,7 @@ export function PushModal() {
 
   const localBranches = branches.filter((b) => !b.isRemote);
   const currentBranch = localBranches.find((b) => b.isCurrent)?.name || '';
+  const executingCmd = executingLocal || transferring;
   const defaultRemote =
     pushPreset?.remote ??
     remotes.find((r) => r.name === 'origin')?.name ??

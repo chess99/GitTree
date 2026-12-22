@@ -18,6 +18,7 @@ import {
   isIdle,
   keepWaiting,
   recheck,
+  useRepoTransferring,
   useTransferStore,
   type Transfer,
 } from '../../stores/useTransferStore';
@@ -57,10 +58,10 @@ function TaskRow({ task, now, background }: { task: Transfer; now: number; backg
   const threshold = useWorkspaceStore((s) => s.settings.gitCommandTimeoutSecs);
   const idle = isIdle(task, now, threshold);
   const running = task.status === 'running';
-  const cancellable = running || task.status === 'queued';
+  const cancellable = running || task.status === 'queued' || task.status === 'checking';
   const success = task.status === 'done' || task.status === 'verified';
   const warn = idle || ['unknown', 'different', 'failed'].includes(task.status);
-  const busy = useTransferStore((s) => s.tasks.some((other) => other.path === task.path && !other.finished));
+  const busy = useRepoTransferring(task.path);
   const cancel = async () => {
     if (running && ['pull', 'clone', 'submodule_add', 'submodule_update'].includes(task.operation)) {
       const confirmed = await confirmDialog({

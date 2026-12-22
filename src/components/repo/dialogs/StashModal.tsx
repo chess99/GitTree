@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import toast from 'react-hot-toast';
 import { useRepoStore } from '../../../stores/useRepoStore';
+import { useRepoTransferring } from '../../../stores/useTransferStore';
 import { confirmDialog } from '../../../stores/useConfirmStore';
 import { useEscapeKey } from '../../../hooks/useEscapeKey';
 import { tauriApi } from '../../../lib/tauri';
@@ -19,7 +20,7 @@ export function StashModal() {
     applyStash,
     popStash,
     dropStash,
-    executingCmd,
+    executingCmd: executingLocal,
     currentRepoPath,
     loadRepoData,
     stashPresetIndex,
@@ -37,6 +38,8 @@ export function StashModal() {
       stashPresetIndex: s.stashPresetIndex,
     }))
   );
+  const transferring = useRepoTransferring(currentRepoPath);
+  const executingCmd = executingLocal || transferring;
 
   const [stashMsg, setStashMsg] = useState('');
   const [includeUntracked, setIncludeUntracked] = useState(true);

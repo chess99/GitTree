@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useRepoStore } from '../../../stores/useRepoStore';
+import { useRepoTransferring } from '../../../stores/useTransferStore';
 import { confirmDialog } from '../../../stores/useConfirmStore';
 import { useEscapeKey } from '../../../hooks/useEscapeKey';
 import { Tag, X, Plus, Trash2, Upload, Globe } from 'lucide-react';
@@ -16,7 +17,8 @@ export function TagModal() {
     pushTag,
     deleteTag,
     deleteRemoteTag,
-    executingCmd,
+    executingCmd: executingLocal,
+    currentRepoPath,
   } = useRepoStore(
     useShallow((s) => ({
       activeModal: s.activeModal,
@@ -27,8 +29,11 @@ export function TagModal() {
       deleteTag: s.deleteTag,
       deleteRemoteTag: s.deleteRemoteTag,
       executingCmd: s.executingCmd,
+      currentRepoPath: s.currentRepoPath,
     }))
   );
+  const transferring = useRepoTransferring(currentRepoPath);
+  const executingCmd = executingLocal || transferring;
 
   const [tagName, setTagName] = useState('');
   const [tagMessage, setTagMessage] = useState('');

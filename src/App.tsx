@@ -5,6 +5,7 @@ import { X, Copy, Check } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkspaceStore } from './stores/useWorkspaceStore';
 import { useRepoStore } from './stores/useRepoStore';
+import { hasActiveTransfer } from './stores/useTransferStore';
 import { filterProjects } from './lib/dashboardView';
 import { tauriApi } from './lib/tauri';
 import { copyText } from './lib/clipboard';
@@ -195,7 +196,12 @@ export default function App() {
             return { sessions: nextSessions };
           });
         }
-        if (repoState.currentRepoPath && !repoState.executingCmd && canRefreshRepo(repoState.currentRepoPath)) {
+        if (
+          repoState.currentRepoPath &&
+          !repoState.executingCmd &&
+          !hasActiveTransfer(repoState.currentRepoPath) &&
+          canRefreshRepo(repoState.currentRepoPath)
+        ) {
           void repoState.loadRepoData({ silent: true });
         }
       });

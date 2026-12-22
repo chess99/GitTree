@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { BranchInfo } from '../../types';
 import { useRepoStore } from '../../stores/useRepoStore';
+import { useRepoTransferring } from '../../stores/useTransferStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { confirmDialog } from '../../stores/useConfirmStore';
 import { isProtectedBranch } from '../../lib/protectedBranch';
@@ -60,7 +61,8 @@ export function BranchContextMenu({ target, onClose }: BranchContextMenuProps) {
     setSelectedCommitId,
     setActiveModal,
     openPushModal,
-    executingCmd,
+    executingCmd: executingLocal,
+    currentRepoPath,
   } = useRepoStore(
     useShallow((s) => ({
       branches: s.branches,
@@ -78,8 +80,11 @@ export function BranchContextMenu({ target, onClose }: BranchContextMenuProps) {
       setActiveModal: s.setActiveModal,
       openPushModal: s.openPushModal,
       executingCmd: s.executingCmd,
+      currentRepoPath: s.currentRepoPath,
     }))
   );
+  const transferring = useRepoTransferring(currentRepoPath);
+  const executingCmd = executingLocal || transferring;
 
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 0, top: 0 });

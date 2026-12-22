@@ -24,6 +24,7 @@ pub struct Transfer {
     path: PathBuf,
     cancelled: Arc<AtomicBool>,
     progress: Progress,
+    deadline: Option<Duration>,
 }
 
 impl Drop for Transfer {
@@ -33,7 +34,11 @@ impl Drop for Transfer {
 }
 
 impl Transfer {
-    pub fn reserve(path: &Path, progress: Progress) -> Result<Self, String> {
+    fn reserve_internal(
+        path: &Path,
+        progress: Progress,
+        deadline: Option<Duration>,
+    ) -> Result<Self, String> {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
         let mut active = ACTIVE.lock().unwrap();
         if active.contains_key(&path) {
@@ -45,7 +50,24 @@ impl Transfer {
             path,
             cancelled,
             progress,
+            deadline,
         })
+    }
+
+    pub fn reserve(path: &Path, progress: Progress) -> Result<Self, String> {
+        Self::reserve_internal(path, progress, None)
+    }
+
+    pub fn reserve_with_deadline(
+        path: &Path,
+        progress: Progress,
+        deadline: Duration,
+    ) -> Result<Self, String> {
+        Self::reserve_internal(path, progress, Some(deadline))
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
     }
 
     pub fn active(path: &Path) -> bool {
@@ -75,15 +97,24 @@ impl Transfer {
         let channel = self.progress.clone();
         let out = std::thread::spawn(move || drain(stdout, None));
         let err = std::thread::spawn(move || drain(stderr, Some(channel)));
+        let started = Instant::now();
         let (success, code) = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break (status.success(), status.code().unwrap_or(-1)),
-                Ok(None) if !self.cancelled.load(Ordering::Relaxed) => {
+                Ok(None)
+                    if !self.is_cancelled()
+                        && self.deadline.is_none_or(|limit| started.elapsed() < limit) =>
+                {
                     std::thread::sleep(Duration::from_millis(40));
                 }
                 other => {
                     stop_tree(&mut child);
-                    break (false, if other.is_err() { -1 } else { CANCELLED });
+                    let code = match other {
+                        Err(_) => -1,
+                        Ok(None) if self.is_cancelled() => CANCELLED,
+                        _ => -1,
+                    };
+                    break (false, code);
                 }
             }
         };
@@ -213,18 +244,24 @@ fn drain(mut pipe: impl Read, channel: Option<Progress>) -> String {
     output.trim_end().to_owned()
 }
 
-pub enum Execution {
+pub enum Execution<'a> {
     Timed(Duration),
     Interactive(Transfer),
+    Cancellable(&'a Transfer),
 }
-impl From<Duration> for Execution {
+impl From<Duration> for Execution<'_> {
     fn from(value: Duration) -> Self {
         Self::Timed(value)
     }
 }
-impl From<Transfer> for Execution {
+impl From<Transfer> for Execution<'_> {
     fn from(value: Transfer) -> Self {
         Self::Interactive(value)
+    }
+}
+impl<'a> From<&'a Transfer> for Execution<'a> {
+    fn from(value: &'a Transfer) -> Self {
+        Self::Cancellable(value)
     }
 }
 
@@ -345,5 +382,40 @@ mod tests {
             .set_str("remote.origin.pushurl", "elsewhere")
             .unwrap();
         assert_eq!(target.check(path, timeout), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellable_execution_stops_on_deadline_and_cancel() {
+        use std::process::Stdio;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bounded =
+            Transfer::reserve_with_deadline(dir.path(), channel(), Duration::from_millis(120))
+                .unwrap();
+        let result = bounded.execute(
+            Command::new("sh")
+                .args(["-c", "sleep 5"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
+        assert!(!result.success);
+        assert_eq!(result.code, -1);
+        drop(bounded);
+
+        let check = Transfer::reserve_with_deadline(dir.path(), channel(), Duration::from_secs(10))
+            .unwrap();
+        let id = check.progress.id();
+        let handle = std::thread::spawn(move || {
+            check.execute(
+                Command::new("sh")
+                    .args(["-c", "sleep 10 & wait"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(cancel_git_transfer(id));
+        assert_eq!(handle.join().unwrap().code, CANCELLED);
     }
 }
