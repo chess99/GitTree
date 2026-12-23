@@ -418,64 +418,63 @@
     "button": "Health Check",
     "buttonTooltip": "Audit repository identity, .git size & stale branches",
     "title": "Workspace Health Check",
-    "subtitle": "Global Git Identity: {{identity}}",
+    "subtitle": "Global Git identity · {{identity}}",
     "identityNotSet": "Not configured in ~/.gitconfig",
     "rescan": "Re-scan",
     "scanning": "Scanning repositories...",
-    "filterIssues": "Attention Needed ({{count}})",
+    "filterIssues": "Findings ({{count}})",
     "filterAll": "All Repositories ({{count}})",
     "kpi": {
       "scanned": "Scanned Repos",
       "totalSize": "Total .git Size",
       "identityMismatch": "Identity Overrides",
-      "largeRepos": "Large .git (>=100MB)",
-      "staleBranches": "Branch Cleanup"
+      "largeRepos": ".git ≥ 100 MiB",
+      "staleBranches": "Branch cleanup"
     },
-    "emptyAllGood": "All scanned repositories look healthy!",
-    "badges": {
-      "identity": "Local Identity Override",
-      "large": "Large .git ({{size}})",
-      "merged": "{{count}} merged branch(es)",
-      "gone": "{{count}} gone upstream",
-      "resolved": "Updated"
-    },
-    "changes": {
-      "gcLabel": "git gc",
-      "gcSaved": "(saved {{saved}})",
-      "gcNoChange": "(already packed — no reclaimable objects)",
-      "gcRepacked": "(repacked objects)",
-      "identityLabel": "Identity",
-      "branchesLabel": "Merged Branches",
-      "goneBranchesLabel": "Gone Branches",
-      "branchesDeleted": "(deleted: {{branches}})"
-    },
-    "localIdentityDetail": "Local config: {{name}} <{{email}}>",
-    "mergedList": "Merged into base: {{branches}}",
-    "goneList": "Missing upstream · {{branches}}",
-    "inUse": "{{name}} is checked out in {{path}}. Switch branches there before cleanup.",
-    "branchChanged": "The branch or its upstream changed. Re-scan before deleting.",
-    "deleteFailed": "Git could not delete this branch.",
+    "emptyAllGood": "No issues found in this scan.",
+    "selectAll": "Select eligible",
+    "selectNone": "Deselect all",
+    "localIdentityDetail": "Local identity · {{name}} <{{email}}>",
+    "inUse": "Switch branches in {{path}} before cleanup.",
+    "branchChanged": "Branch status changed. Review the refreshed list.",
     "actions": {
       "unsetIdentity": "Use Global Identity",
       "runGc": "Run git gc",
-      "cleanMerged": "Delete Merged ({{count}})",
-      "cleanGone": "Clean Gone ({{count}})",
+      "retryGc": "Retry git gc",
+      "clean": "Delete selected ({{count}})",
       "openRepo": "Open"
     },
-    "confirmCleanMerged": "Delete {{count}} merged local branch(es) in \"{{name}}\"? ({{branches}})",
-    "confirmCleanGone": "Force delete {{count}} local branch(es) with missing upstreams in \"{{name}}\"? Unmerged commits may be lost. ({{branches}})",
-    "toast": {
-      "scanFailed": "Health check failed: {{error}}",
-      "gcDone": "Ran git gc on {{name}}",
-      "gcDoneWithDiff": "git gc on {{name}}: {{before}} -> {{after}} (saved {{saved}})",
-      "gcDoneNoChange": "git gc on {{name}} completed ({{size}}, no reclaimable objects)",
-      "gcFailed": "git gc failed: {{error}}",
-      "identityReset": "Cleared local identity override on {{name}}",
-      "identityFailed": "Failed to reset local identity: {{error}}",
-      "cleanedBranches": "Deleted {{count}} merged branch(es) in {{name}}",
-      "cleanedGone": "Deleted {{count}} local branch(es) with missing upstreams in {{name}}",
-      "cleanBranchesFailed": "{{name}} · Failed to delete {{failed}} of {{total}} local branches"
-    }
+    "search": "Search repositories or paths",
+    "noMatch": "No matching repositories",
+    "scanFailed": "Health check failed. {{error}}",
+    "branchHeading": "Local branches · Base {{base}}",
+    "gone": "Upstream gone",
+    "branch": {
+      "merged": "Merged",
+      "unmerged": "Not merged",
+      "unknown": "Merge status unknown",
+      "checkedOut": "In use"
+    },
+    "openWorktree": "Open worktree",
+    "review": "Review commit",
+    "confirmClean": "Delete the following local branches in “{{name}}” merged into {{base}}?\n\n{{branches}}",
+    "running": {
+      "gc": "Running git gc…",
+      "branches": "Deleting branches…",
+      "identity": "Updating identity…"
+    },
+    "failed": {
+      "gc": "git gc failed",
+      "branches": "Branch cleanup failed",
+      "identity": "Could not reset identity"
+    },
+    "missingCommit": "Git cannot read commit {{sha}} from the object database. Check repository integrity before retrying.",
+    "details": "Show Git output",
+    "deleted": "{{deleted}} deleted · {{skipped}} skipped",
+    "identityReset": "Global identity restored",
+    "gcDone": "git gc completed",
+    "gcSize": "git gc completed · {{before}} → {{after}}",
+    "saved": "({{saved}} saved)"
   },
   "toast": {
     "loadFailed": "Failed to load projects: {{error}}",

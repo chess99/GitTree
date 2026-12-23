@@ -1,36 +1,35 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import toast from 'react-hot-toast';
 import i18n from '../../i18n';
+import * as clipboard from '../../lib/clipboard';
 import { tauriApi } from '../../lib/tauri';
 import { useConfirmStore } from '../../stores/useConfirmStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
-import type { RepoHygieneReport, WorkspaceHygieneSummary } from '../../types';
+import { summarize, useHygieneStore } from '../../stores/useHygieneStore';
+import type { HygieneBranch, HygieneOutcome, RepoHygieneReport } from '../../types';
 import { WorkspaceHygieneModal } from './WorkspaceHygieneModal';
 
-const busy = { name: 'topic/active', tip: 'abc', worktreePath: '/work/linked' };
-const free = { name: 'topic/old', tip: 'def', worktreePath: null };
-const success = { success: true, code: 0, stdout: '', stderr: '' };
-
-function scan(gone: RepoHygieneReport['goneUpstreamBranches'], merged: string[] = []): WorkspaceHygieneSummary {
-  return {
-    globalName: '', globalEmail: '', scannedRepos: 1, totalGitDirBytes: 0,
-    identityMismatchCount: 0, largeRepoCount: 0,
-    staleBranchRepoCount: Number(merged.length > 0 || gone.some((b) => !b.worktreePath)),
-    reports: [{
-      projectId: 'app', projectName: 'app', localPath: '/app', localUserName: null,
-      localUserEmail: null, identityMismatch: false, gitDirSizeBytes: 0, largeGitDir: false,
-      mergedStaleBranches: merged, goneUpstreamBranches: gone, error: null,
-    }],
-  };
+const merged: HygieneBranch = { name: 'topic/old', tip: 'ab123456', upstreamGone: true, state: 'merged' };
+const busy: HygieneBranch = { name: 'topic/active', tip: 'cf123456', upstreamGone: true, state: 'checkedOut', path: '/work/linked' };
+const app: RepoHygieneReport = {
+  projectId: 'app', projectName: 'app', localPath: '/app', trusted: true,
+  localUserName: null, localUserEmail: null, identityMismatch: false, baseBranch: 'main',
+  gitDirSizeBytes: 120 * 1024 ** 2, largeGitDir: true, branches: [], error: null,
+};
+const other = { ...app, projectId: 'other', projectName: 'other', localPath: '/repos/other' };
+const outcome = (report: RepoHygieneReport, extra?: Partial<HygieneOutcome>): HygieneOutcome =>
+  ({ report, error: null, deleted: [], failures: [], ...extra });
+const modal = () => render(<WorkspaceHygieneModal isOpen onClose={vi.fn()} />);
+function show(...reports: RepoHygieneReport[]) {
+  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue({ globalName: '', globalEmail: '', reports });
+  modal();
 }
 
 beforeEach(async () => {
   await i18n.changeLanguage('en-US');
+  useHygieneStore.setState(useHygieneStore.getInitialState(), true);
   vi.spyOn(useConfirmStore.getState(), 'openConfirm').mockResolvedValue({ confirmed: true, checked: false });
   vi.spyOn(useWorkspaceStore.getState(), 'refreshSingleProject').mockResolvedValue(undefined);
-  vi.spyOn(toast, 'error').mockReturnValue('error');
-  vi.spyOn(toast, 'success').mockReturnValue('success');
 });
 
 afterEach(() => {
@@ -38,50 +37,97 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('explains the worktree lock without offering to delete a checked-out branch', async () => {
-  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue(scan([busy]));
-  render(<WorkspaceHygieneModal isOpen onClose={vi.fn()} />);
-  expect(await screen.findByText(/topic\/active is checked out in \/work\/linked/)).toBeVisible();
-  expect(screen.queryByRole('button', { name: /Clean Gone/ })).toBeNull();
+it('explains worktree and merge blockers without offering to force-delete a branch', async () => {
+  const report = { ...app, branches: [busy, { ...merged, name: 'private', state: 'unmerged' as const },
+    { ...merged, name: 'unknown', state: 'unknown' as const }] };
+  show(report);
+  expect(await screen.findByText(/\/work\/linked/)).toBeVisible();
+  expect(screen.getByText('Not merged')).toBeVisible();
+  expect(screen.getByText('Merge status unknown')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull();
+  expect(summarize([report]).staleBranchRepoCount).toBe(0);
+  for (const box of screen.getAllByRole('checkbox')) expect(box).toBeDisabled();
 });
 
-it('confirms and force-deletes only available missing-upstream branches', async () => {
-  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValueOnce(scan([busy, free])).mockResolvedValue(scan([busy]));
-  const remove = vi.spyOn(tauriApi, 'gitDeleteBranch').mockResolvedValue(success);
-  render(<WorkspaceHygieneModal isOpen onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Clean Gone (1)' }));
-  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('missing upstreams')));
+it('confirms only selected merged tips and replaces one report in place', async () => {
+  const second = { ...merged, name: 'other-feature', tip: 'de123456', upstreamGone: false };
+  const run = vi.spyOn(tauriApi, 'runHygieneAction').mockResolvedValue(outcome(
+    { ...app, branches: [busy, second] }, { deleted: [merged.name] }
+  ));
+  show({ ...app, branches: [busy, merged, second] }, other);
+  fireEvent.click(await screen.findByRole('button', { name: 'Deselect all' }));
+  expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Select eligible' }));
+  expect(screen.getByRole('checkbox', { name: busy.name })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: second.name }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }));
+  expect(await screen.findByText('1 deleted · 0 skipped')).toBeVisible();
   const confirm = vi.mocked(useConfirmStore.getState().openConfirm).mock.calls[0][0];
-  expect(confirm.message).toContain(free.name);
+  expect(confirm.message).toContain(merged.name);
   expect(confirm.message).not.toContain(busy.name);
-  expect(remove).toHaveBeenCalledTimes(1);
-  expect(remove).toHaveBeenCalledWith('/app', free.name, true, undefined, free.tip);
-  expect(screen.queryByRole('button', { name: /Clean Gone/ })).toBeNull();
+  expect(confirm.message).not.toContain(second.name);
+  expect(run).toHaveBeenCalledWith('app', '/app', { kind: 'branches', base: 'main', branches: [merged] });
+  expect(tauriApi.scanWorkspaceHygiene).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('checkbox', { name: second.name })).not.toBeChecked();
+  expect(screen.getAllByRole('article').map((el) => el.getAttribute('aria-label'))).toEqual(['app', 'other']);
 });
 
-it('reports individual Git errors and stale scans even after a partial success', async () => {
-  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue(scan([
-    free, { ...free, name: 'changed' }, { ...free, name: 'done' },
-  ]));
-  vi.spyOn(tauriApi, 'gitDeleteBranch')
-    .mockResolvedValueOnce({ ...success, success: false, stderr: 'error: cannot lock ref' })
-    .mockRejectedValueOnce('BRANCH_CLEANUP_CHANGED')
-    .mockResolvedValueOnce(success);
-  render(<WorkspaceHygieneModal isOpen onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Clean Gone (3)' }));
-  expect(await screen.findByText(/cannot lock ref/)).toHaveTextContent(free.name);
-  expect(screen.getByText(/upstream changed/)).toHaveTextContent('changed');
-  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Failed to delete 2 of 3'));
-  expect(toast.success).not.toHaveBeenCalled();
-  expect(screen.getByText(/deleted: done/)).toBeVisible();
+it('keeps per-branch failures alongside successful deletions', async () => {
+  vi.spyOn(tauriApi, 'runHygieneAction').mockResolvedValue(outcome(app, {
+    deleted: ['old'], failures: [{ name: 'changed', reason: 'BRANCH_CLEANUP_CHANGED' },
+      { name: 'locked', reason: 'cannot lock ref' }],
+  }));
+  show({ ...app, branches: [merged] });
+  fireEvent.click(await screen.findByRole('button', { name: /Delete selected/ }));
+  const message = await screen.findByRole('alert');
+  expect(message).toHaveTextContent('1 deleted · 2 skipped');
+  expect(message).toHaveTextContent('Branch status changed');
+  expect(message).toHaveTextContent('cannot lock ref');
 });
 
-it('keeps merged cleanup non-forcing and preserves the Git refusal', async () => {
-  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue(scan([], ['feature']));
-  const remove = vi.spyOn(tauriApi, 'gitDeleteBranch')
-    .mockResolvedValue({ ...success, success: false, stderr: 'branch is not fully merged' });
-  render(<WorkspaceHygieneModal isOpen onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Delete Merged (1)' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('branch is not fully merged');
-  expect(remove).toHaveBeenCalledWith('/app', 'feature', false, undefined, undefined);
+it('summarizes repeated GC errors, keeps all output for copy and clears the failure on retry', async () => {
+  const sha = 'a'.repeat(40);
+  const output = (`error: commit ${sha} exists in commit-graph but not in the object database\n`).repeat(3);
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(undefined);
+  vi.spyOn(tauriApi, 'runHygieneAction')
+    .mockResolvedValueOnce(outcome(app, { error: output }))
+    .mockResolvedValueOnce(outcome({ ...app, largeGitDir: false, gitDirSizeBytes: 1024 }));
+  show(app);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run git gc' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Git cannot read commit aaaaaaaaaa');
+  expect(screen.getByText('Show Git output').closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(screen.getByText('Show Git output'));
+  fireEvent.click(screen.getByRole('button', { name: 'Copy error log' }));
+  expect(copy).toHaveBeenCalledWith(output);
+  cleanup();
+  modal();
+  const retry = await screen.findByRole('button', { name: 'Retry git gc' });
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+  expect(await screen.findByText(/git gc completed/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('article')).toBeVisible();
+  expect(summarize(useHygieneStore.getState().scan!.reports).largeRepoCount).toBe(0);
+});
+
+it('keeps another repo responsive without allowing duplicate work or a stale full scan', async () => {
+  let finish!: (res: HygieneOutcome) => void;
+  const run = vi.spyOn(tauriApi, 'runHygieneAction')
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockRejectedValueOnce('repository busy');
+  show(app, other);
+  const rows = await screen.findAllByRole('article');
+  const first = within(rows[0]).getByRole('button', { name: 'Run git gc' });
+  fireEvent.click(first);
+  expect(first).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Re-scan' })).toBeDisabled();
+  fireEvent.click(within(rows[1]).getByRole('button', { name: 'Run git gc' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('repository busy');
+  finish(outcome(app));
+  await screen.findByText(/git gc completed/);
+  expect(screen.getByRole('alert')).toHaveTextContent('repository busy');
+  expect(run).toHaveBeenCalledTimes(2);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '/REPOS/' } });
+  expect(screen.getAllByRole('article')).toHaveLength(1);
+  expect(screen.getByRole('article', { name: 'other' })).toBeVisible();
 });

@@ -320,29 +320,46 @@ export interface WorkspaceActivitySummary {
   recentCommits: ProjectCommitEvent[];
 }
 
+export type HygieneBranch = {
+  name: string;
+  tip: string;
+  upstreamGone: boolean;
+} & (
+  | { state: 'merged' | 'unmerged' | 'unknown' }
+  | { state: 'checkedOut'; path: string }
+);
+
 export interface RepoHygieneReport {
   projectId: string;
   projectName: string;
   localPath: string;
+  trusted: boolean;
   localUserName: string | null;
   localUserEmail: string | null;
   identityMismatch: boolean;
   gitDirSizeBytes: number;
   largeGitDir: boolean;
-  mergedStaleBranches: string[];
-  goneUpstreamBranches: { name: string; tip: string; worktreePath: string | null }[];
+  baseBranch: string;
+  branches: HygieneBranch[];
   error: string | null;
 }
 
 export interface WorkspaceHygieneSummary {
   globalName: string;
   globalEmail: string;
-  scannedRepos: number;
-  totalGitDirBytes: number;
-  identityMismatchCount: number;
-  largeRepoCount: number;
-  staleBranchRepoCount: number;
   reports: RepoHygieneReport[];
+}
+
+export type HygieneAction =
+  | { kind: 'gc' }
+  | { kind: 'identity' }
+  | { kind: 'branches'; base: string; branches: HygieneBranch[] };
+
+export interface HygieneOutcome {
+  report: RepoHygieneReport;
+  error: string | null;
+  deleted: string[];
+  failures: { name: string; reason: string }[];
 }
 
 export interface WorktreeInfo {

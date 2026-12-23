@@ -517,12 +517,12 @@ pub async fn get_workspace_activity(
 pub async fn scan_workspace_hygiene(
     state: State<'_, AppState>,
 ) -> Result<WorkspaceHygieneSummary, String> {
-    let projects = state.store.load_projects();
+    let projects = state.store.active_projects();
     let protected = state.store.load_settings().protected_branches;
-    Ok(state
+    state
         .git_pool
         .scan_workspace_hygiene(projects, protected)
-        .await)
+        .await
 }
 
 #[tauri::command]
@@ -546,27 +546,30 @@ pub async fn get_project_worktrees(
 }
 
 #[tauri::command]
-pub async fn git_run_gc(
+pub async fn run_hygiene_action(
     state: State<'_, AppState>,
+    project_id: String,
     repo_path: String,
-) -> Result<GitExecResult, String> {
+    action: crate::git::hygiene::Action,
+) -> Result<crate::git::hygiene::Outcome, String> {
+    let project = state
+        .store
+        .active_projects()
+        .into_iter()
+        .find(|p| p.id == project_id && p.local_path == repo_path)
+        .ok_or("Project changed. Re-scan before continuing.")?;
+    if !project.trusted {
+        return Err(UNTRUSTED_REPOSITORY.into());
+    }
     ensure_registered_repo(&state, &repo_path)?;
-    let path = PathBuf::from(repo_path);
-    tokio::task::spawn_blocking(move || GitCli::run_gc(&path))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn git_unset_local_identity(
-    state: State<'_, AppState>,
-    repo_path: String,
-) -> Result<GitExecResult, String> {
-    ensure_registered_repo(&state, &repo_path)?;
-    let path = PathBuf::from(repo_path);
-    tokio::task::spawn_blocking(move || GitCli::unset_local_identity(&path))
-        .await
-        .map_err(|e| e.to_string())
+    let protected = state.store.load_settings().protected_branches;
+    let reservation = Transfer::reserve(Path::new(&repo_path), Progress::new(|_| Ok(())))?;
+    tokio::task::spawn_blocking(move || {
+        let _reservation = reservation;
+        crate::git::hygiene::run(&project, &protected, action)
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -1583,7 +1586,6 @@ pub async fn git_delete_branch(
     branch_name: String,
     force: bool,
     confirm_branch: Option<String>,
-    expected_gone_tip: Option<String>,
 ) -> Result<GitExecResult, String> {
     ensure_registered_repo(&state, &repo_path)?;
     if force {
@@ -1597,14 +1599,9 @@ pub async fn git_delete_branch(
         }
     }
     let path = PathBuf::from(repo_path);
-    tokio::task::spawn_blocking(move || {
-        if let Some(tip) = expected_gone_tip {
-            GitReader::verify_gone_branch(&path, &branch_name, &tip)?;
-        }
-        Ok(GitCli::delete_branch(&path, &branch_name, force))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || GitCli::delete_branch(&path, &branch_name, force))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

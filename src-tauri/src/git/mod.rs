@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod graph;
+pub mod hygiene;
 mod image_diff;
 pub mod insights;
 pub mod pool;

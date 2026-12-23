@@ -23,6 +23,8 @@ import type {
   AppSettings,
   WorkspaceActivitySummary,
   WorkspaceHygieneSummary,
+  HygieneAction,
+  HygieneOutcome,
   WorktreeInfo,
   ReflogEntry,
   RepoInsightsSummary,
@@ -89,9 +91,8 @@ export const tauriApi = {
   getProjectSparklines: (days?: number) =>
     invoke<Record<string, number[]>>('get_project_sparklines', { days: days ?? 14 }),
   getProjectWorktrees: () => invoke<Record<string, WorktreeInfo[]>>('get_project_worktrees'),
-  gitRunGc: (repoPath: string) => invoke<GitExecResult>('git_run_gc', { repoPath }),
-  gitUnsetLocalIdentity: (repoPath: string) =>
-    invoke<GitExecResult>('git_unset_local_identity', { repoPath }),
+  runHygieneAction: (projectId: string, repoPath: string, action: HygieneAction) =>
+    invoke<HygieneOutcome>('run_hygiene_action', { projectId, repoPath, action }),
   getBranches: (repoPath: string) => invoke<BranchInfo[]>('get_branches', { repoPath }),
   getRemotes: (repoPath: string) => invoke<RemoteInfo[]>('get_remotes', { repoPath }),
   gitRemoteAdd: (repoPath: string, name: string, url: string) =>
@@ -280,15 +281,13 @@ export const tauriApi = {
     repoPath: string,
     branchName: string,
     force?: boolean,
-    confirmBranch?: string,
-    expectedGoneTip?: string
+    confirmBranch?: string
   ) =>
     invoke<GitExecResult>('git_delete_branch', {
       repoPath,
       branchName,
       force: force ?? false,
       confirmBranch,
-      expectedGoneTip,
     }),
   gitDeleteRemoteBranch: (repoPath: string, remote: string, branchName: string) =>
     invoke<GitExecResult>('git_delete_remote_branch', {

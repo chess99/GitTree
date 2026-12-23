@@ -525,10 +525,21 @@ pub struct WorkspaceActivitySummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GoneBranch {
+pub struct HygieneBranch {
     pub name: String,
     pub tip: String,
-    pub worktree_path: Option<String>,
+    pub upstream_gone: bool,
+    #[serde(flatten)]
+    pub status: CleanupStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum CleanupStatus {
+    Merged,
+    Unmerged,
+    Unknown,
+    CheckedOut { path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -537,13 +548,14 @@ pub struct RepoHygieneReport {
     pub project_id: String,
     pub project_name: String,
     pub local_path: String,
+    pub trusted: bool,
     pub local_user_name: Option<String>,
     pub local_user_email: Option<String>,
     pub identity_mismatch: bool,
     pub git_dir_size_bytes: u64,
     pub large_git_dir: bool,
-    pub merged_stale_branches: Vec<String>,
-    pub gone_upstream_branches: Vec<GoneBranch>,
+    pub base_branch: String,
+    pub branches: Vec<HygieneBranch>,
     pub error: Option<String>,
 }
 
@@ -552,11 +564,6 @@ pub struct RepoHygieneReport {
 pub struct WorkspaceHygieneSummary {
     pub global_name: String,
     pub global_email: String,
-    pub scanned_repos: usize,
-    pub total_git_dir_bytes: u64,
-    pub identity_mismatch_count: usize,
-    pub large_repo_count: usize,
-    pub stale_branch_repo_count: usize,
     pub reports: Vec<RepoHygieneReport>,
 }
 
