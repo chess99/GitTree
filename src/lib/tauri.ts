@@ -280,13 +280,15 @@ export const tauriApi = {
     repoPath: string,
     branchName: string,
     force?: boolean,
-    confirmBranch?: string
+    confirmBranch?: string,
+    expectedGoneTip?: string
   ) =>
     invoke<GitExecResult>('git_delete_branch', {
       repoPath,
       branchName,
       force: force ?? false,
       confirmBranch,
+      expectedGoneTip,
     }),
   gitDeleteRemoteBranch: (repoPath: string, remote: string, branchName: string) =>
     invoke<GitExecResult>('git_delete_remote_branch', {

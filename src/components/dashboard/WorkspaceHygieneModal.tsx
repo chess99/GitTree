@@ -43,7 +43,7 @@ type HygieneActionDiff =
       beforeCount: number;
       afterCount: number;
       deletedBranches: string[];
-      failedCount: number;
+      failures: { branch: string; reason: string }[];
     };
 
 function formatBytes(bytes: number): string {
@@ -53,6 +53,10 @@ function formatBytes(bytes: number): string {
   const mb = kb / 1024;
   if (mb < 1024) return `${mb.toFixed(1)} MB`;
   return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function availableGone(report: RepoHygieneReport) {
+  return report.goneUpstreamBranches.filter((branch) => !branch.worktreePath);
 }
 
 function hasAttention(r: RepoHygieneReport): boolean {
@@ -225,8 +229,9 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
     report: RepoHygieneReport,
     scope: 'merged' | 'gone'
   ) => {
-    const branches =
-      scope === 'merged' ? report.mergedStaleBranches : report.goneUpstreamBranches;
+    const branches = scope === 'merged'
+      ? report.mergedStaleBranches.map((name) => ({ name, tip: undefined }))
+      : availableGone(report);
     if (branches.length === 0) return;
 
     const ok = await confirmDialog({
@@ -243,7 +248,7 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
         {
           name: report.projectName,
           count: branches.length,
-          branches: branches.join(', '),
+          branches: branches.map((branch) => branch.name).join(', '),
         }
       ),
       danger: true,
@@ -255,27 +260,32 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
     setBusyKey(key);
     try {
       const deletedBranches: string[] = [];
-      let failedCount = 0;
-      const forceDelete = scope === 'gone';
-      for (const b of branches) {
-        const res = await tauriApi.gitDeleteBranch(report.localPath, b, forceDelete);
-        if (res.success) {
-          deletedBranches.push(b);
-        } else {
-          failedCount += 1;
+      const failures: { branch: string; reason: string }[] = [];
+      for (const { name, tip } of branches) {
+        try {
+          const res = await tauriApi.gitDeleteBranch(report.localPath, name, scope === 'gone', undefined, tip);
+          if (res.success) {
+            deletedBranches.push(name);
+          } else {
+            failures.push({ branch: name, reason: res.stderr.trim() || res.stdout.trim() || t('dashboard:hygiene.deleteFailed') });
+          }
+        } catch (err) {
+          const message = String(err);
+          failures.push({ branch: name, reason: message === 'BRANCH_CLEANUP_CHANGED'
+            ? t('dashboard:hygiene.branchChanged') : message });
         }
       }
-      if (deletedBranches.length > 0) {
+      if (deletedBranches.length) void refreshSingleProject(report.projectId, true);
+      if (failures.length) {
+        toast.error(t('dashboard:hygiene.toast.cleanBranchesFailed', {
+          name: report.projectName, failed: failures.length, total: beforeCount,
+        }));
+      } else {
         toast.success(
-          t('dashboard:hygiene.toast.cleanedBranches', {
+          t(scope === 'gone' ? 'dashboard:hygiene.toast.cleanedGone' : 'dashboard:hygiene.toast.cleanedBranches', {
             name: report.projectName,
             count: deletedBranches.length,
           })
-        );
-        void refreshSingleProject(report.projectId, true);
-      } else if (failedCount > 0) {
-        toast.error(
-          t('dashboard:hygiene.toast.cleanBranchesNoneDeleted', { name: report.projectName })
         );
       }
       const nextSummary = await runScan();
@@ -283,14 +293,14 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
       const afterRemaining =
         scope === 'merged'
           ? afterReport?.mergedStaleBranches.length
-          : afterReport?.goneUpstreamBranches.length;
+          : afterReport && availableGone(afterReport).length;
       recordProjectChange(report.projectId, {
         kind: 'branches',
         scope,
         beforeCount,
         afterCount: afterRemaining ?? Math.max(0, beforeCount - deletedBranches.length),
         deletedBranches,
-        failedCount,
+        failures,
       });
     } finally {
       setBusyKey(null);
@@ -347,7 +357,7 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || busyKey !== null}
               onClick={() => void runScan({ resetBaseline: true })}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 disabled:opacity-50 transition-colors"
             >
@@ -442,12 +452,10 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
             displayedReports.map((report) => {
               const sizeStr = formatBytes(report.gitDirSizeBytes);
               const repoChanges = changeLog[report.projectId] ?? [];
-              const isResolved = !hasAttention(report) && repoChanges.length > 0;
-              const isBusy =
-                busyKey === `gc-${report.projectId}` ||
-                busyKey === `id-${report.projectId}` ||
-                busyKey === `merged-${report.projectId}` ||
-                busyKey === `gone-${report.projectId}`;
+              const isResolved = !hasAttention(report) && repoChanges.length > 0 &&
+                !repoChanges.some((diff) => diff.kind === 'branches' && diff.failures.length);
+              const isBusy = loading || busyKey !== null;
+              const gone = availableGone(report);
 
               return (
                 <div
@@ -529,16 +537,23 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
                       </div>
                     )}
 
-                    {report.goneUpstreamBranches.length > 0 && (
+                    {gone.length > 0 && (
                       <div className="text-[11px] text-orange-700 dark:text-orange-300 flex items-center gap-1 flex-wrap">
                         <GitBranch className="w-3 h-3 shrink-0" />
                         <span>
                           {t('dashboard:hygiene.goneList', {
-                            branches: report.goneUpstreamBranches.join(', '),
+                            branches: gone.map((branch) => branch.name).join(', '),
                           })}
                         </span>
                       </div>
                     )}
+
+                    {report.goneUpstreamBranches.map(({ name, worktreePath }) => worktreePath && (
+                      <div key={name} className="flex items-start gap-1 text-[11px] text-gray-600 dark:text-gray-300">
+                        <GitBranch className="mt-0.5 w-3 h-3 shrink-0" />
+                        <span className="break-all select-text">{t('dashboard:hygiene.inUse', { name, path: worktreePath })}</span>
+                      </div>
+                    ))}
 
                     {/* Before -> After Action Change Comparison */}
                     {repoChanges.length > 0 && (
@@ -601,9 +616,11 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
                           return (
                             <div
                               key={`branches-${diff.scope}`}
-                              className="inline-flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/70 text-[11px] text-emerald-800 dark:text-emerald-200"
+                              className={`flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-md text-[11px] ${diff.failures.length
+                                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200'
+                                : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200'}`}
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              {diff.failures.length ? <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> : <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
                               <span className="font-semibold">
                                 {t(
                                   diff.scope === 'merged'
@@ -624,13 +641,11 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
                                   })}
                                 </span>
                               )}
-                              {diff.failedCount > 0 && (
-                                <span className="text-amber-700 dark:text-amber-300">
-                                  {t('dashboard:hygiene.changes.branchesSkipped', {
-                                    count: diff.failedCount,
-                                  })}
-                                </span>
-                              )}
+                              {diff.failures.map(({ branch, reason }) => (
+                                <div key={branch} role="alert" className="w-full break-words whitespace-pre-wrap select-text">
+                                  <strong>{branch}</strong> · {reason}
+                                </div>
+                              ))}
                             </div>
                           );
                         })}
@@ -668,7 +683,7 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
                       </button>
                     )}
 
-                    {report.goneUpstreamBranches.length > 0 && (
+                    {gone.length > 0 && (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -678,7 +693,7 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
                         <Trash2 className="w-3 h-3" />
                         <span>
                           {t('dashboard:hygiene.actions.cleanGone', {
-                            count: report.goneUpstreamBranches.length,
+                            count: gone.length,
                           })}
                         </span>
                       </button>

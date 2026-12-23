@@ -518,7 +518,11 @@ pub async fn scan_workspace_hygiene(
     state: State<'_, AppState>,
 ) -> Result<WorkspaceHygieneSummary, String> {
     let projects = state.store.load_projects();
-    Ok(state.git_pool.scan_workspace_hygiene(projects).await)
+    let protected = state.store.load_settings().protected_branches;
+    Ok(state
+        .git_pool
+        .scan_workspace_hygiene(projects, protected)
+        .await)
 }
 
 #[tauri::command]
@@ -1579,6 +1583,7 @@ pub async fn git_delete_branch(
     branch_name: String,
     force: bool,
     confirm_branch: Option<String>,
+    expected_gone_tip: Option<String>,
 ) -> Result<GitExecResult, String> {
     ensure_registered_repo(&state, &repo_path)?;
     if force {
@@ -1592,9 +1597,14 @@ pub async fn git_delete_branch(
         }
     }
     let path = PathBuf::from(repo_path);
-    tokio::task::spawn_blocking(move || GitCli::delete_branch(&path, &branch_name, force))
-        .await
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        if let Some(tip) = expected_gone_tip {
+            GitReader::verify_gone_branch(&path, &branch_name, &tip)?;
+        }
+        Ok(GitCli::delete_branch(&path, &branch_name, force))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

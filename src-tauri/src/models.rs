@@ -525,6 +525,14 @@ pub struct WorkspaceActivitySummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GoneBranch {
+    pub name: String,
+    pub tip: String,
+    pub worktree_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoHygieneReport {
     pub project_id: String,
     pub project_name: String,
@@ -535,7 +543,7 @@ pub struct RepoHygieneReport {
     pub git_dir_size_bytes: u64,
     pub large_git_dir: bool,
     pub merged_stale_branches: Vec<String>,
-    pub gone_upstream_branches: Vec<String>,
+    pub gone_upstream_branches: Vec<GoneBranch>,
     pub error: Option<String>,
 }
 

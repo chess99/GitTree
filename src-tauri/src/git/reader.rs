@@ -14,6 +14,52 @@ use std::path::Path;
 
 pub struct GitReader;
 
+// A lookup error (bad configuration, a local upstream, etc.) is not evidence
+// that a remote-tracking ref has gone away.
+fn has_missing_upstream(repo: &Repository, name: &str) -> bool {
+    let Ok(upstream) = repo.branch_upstream_name(&format!("refs/heads/{name}")) else {
+        return false;
+    };
+    upstream.as_str().is_some_and(|reference| {
+        reference.starts_with("refs/remotes/")
+            && repo
+                .find_reference(reference)
+                .is_err_and(|err| err.code() == git2::ErrorCode::NotFound)
+    })
+}
+
+// Only ask Git for worktree metadata when linked worktrees are present.
+// Avoid scanning every worktree's files during a workspace health check.
+fn checked_out_branches(repo: &Repository) -> Result<HashMap<String, String>, String> {
+    let mut paths = HashMap::new();
+    if !repo
+        .commondir()
+        .join("worktrees")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(paths);
+    }
+    let result = super::GitCli::run_git(
+        repo.workdir().unwrap_or(repo.path()),
+        &["worktree", "list", "--porcelain", "-z"],
+        std::time::Duration::from_secs(10),
+    );
+    if !result.success {
+        return Err(result.stderr);
+    }
+    for record in result.stdout.split("\0\0") {
+        let mut fields = record.split('\0');
+        let Some(path) = fields.next().and_then(|s| s.strip_prefix("worktree ")) else {
+            continue;
+        };
+        if let Some(branch) = fields.find_map(|s| s.strip_prefix("branch refs/heads/")) {
+            paths.insert(branch.to_string(), path.to_string());
+        }
+    }
+    Ok(paths)
+}
+
 pub(crate) const DEFAULT_MAX_DIFF_LINES: usize = 3000;
 
 pub(crate) fn map_delta_status(delta: Delta) -> FileStatusKind {
@@ -1157,6 +1203,7 @@ impl GitReader {
         project: &Project,
         global_name: &str,
         global_email: &str,
+        protected: &[String],
     ) -> RepoHygieneReport {
         const LARGE_GIT_DIR_BYTES: u64 = 100 * 1024 * 1024;
         const PROTECTED_BRANCHES: &[&str] = &["main", "master", "develop", "dev"];
@@ -1232,38 +1279,72 @@ impl GitReader {
             })
             .or_else(|| repo.head().ok().and_then(|h| h.target()));
 
-        let repo_cfg = repo.config().ok();
+        let worktrees = match checked_out_branches(&repo) {
+            Ok(paths) => paths,
+            Err(err) => {
+                report.error = Some(err);
+                return report;
+            }
+        };
         if let Ok(branches) = repo.branches(Some(BranchType::Local)) {
             for item in branches.flatten() {
                 let (branch, _) = item;
-                let is_head = branch.is_head();
                 let Ok(Some(name)) = branch.name() else {
                     continue;
                 };
-                let branch_name = name.to_string();
-
-                if let Some(ref cfg) = repo_cfg {
-                    let remote_key = format!("branch.{branch_name}.remote");
-                    if cfg.get_string(&remote_key).is_ok() && branch.upstream().is_err() {
-                        report.gone_upstream_branches.push(branch_name.clone());
-                    }
+                if PROTECTED_BRANCHES.contains(&name)
+                    || crate::models::is_protected_branch(name, protected)
+                {
+                    continue;
                 }
-
-                if is_head || PROTECTED_BRANCHES.contains(&branch_name.as_str()) {
+                let Some(tip) = branch.get().target() else {
+                    continue;
+                };
+                let in_use = branch.is_head() || worktrees.contains_key(name);
+                if has_missing_upstream(&repo, name) {
+                    report
+                        .gone_upstream_branches
+                        .push(crate::models::GoneBranch {
+                            name: name.to_string(),
+                            tip: tip.to_string(),
+                            worktree_path: in_use.then(|| {
+                                worktrees
+                                    .get(name)
+                                    .cloned()
+                                    .unwrap_or_else(|| project.local_path.clone())
+                            }),
+                        });
+                }
+                if in_use {
                     continue;
                 }
 
-                if let (Some(base), Some(tip)) = (base_oid, branch.get().target()) {
+                if let Some(base) = base_oid {
                     if tip == base || repo.graph_descendant_of(base, tip).unwrap_or(false) {
-                        report.merged_stale_branches.push(branch_name);
+                        report.merged_stale_branches.push(name.to_string());
                     }
                 }
             }
         }
 
         report.merged_stale_branches.sort();
-        report.gone_upstream_branches.sort();
         report
+            .gone_upstream_branches
+            .sort_by(|a, b| a.name.cmp(&b.name));
+        report
+    }
+
+    pub fn verify_gone_branch(path: &Path, name: &str, expected_tip: &str) -> Result<(), String> {
+        let repo = Repository::open(path).map_err(|e| e.to_string())?;
+        let branch = repo
+            .find_branch(name, BranchType::Local)
+            .map_err(|e| e.to_string())?;
+        if branch.get().target().map(|oid| oid.to_string()).as_deref() != Some(expected_tip)
+            || !has_missing_upstream(&repo, name)
+        {
+            return Err("BRANCH_CLEANUP_CHANGED".to_string());
+        }
+        Ok(())
     }
 
     /// Count modified/untracked files inside a repository or worktree directory.
@@ -1697,6 +1778,113 @@ mod tests {
         assert_eq!(remotes[0].url, "https://example.com/origin.git");
     }
 
+    fn hygiene_project(path: &Path) -> Project {
+        Project {
+            id: "demo-id".to_string(),
+            name: "demo".to_string(),
+            local_path: path.to_string_lossy().to_string(),
+            remote_url: None,
+            remote_host: crate::models::RemoteHost::Local,
+            project_status: crate::models::ProjectStatus::Ready,
+            git_status: None,
+            created_at: String::new(),
+            last_synced: None,
+            last_activity: None,
+            favorite: false,
+            archived: false,
+            labels: Vec::new(),
+            description: None,
+            trusted: true,
+        }
+    }
+
+    #[test]
+    fn hygiene_excludes_checked_out_and_protected_branches_and_rechecks_gone_tips() {
+        let temp = tempdir().unwrap();
+        let main = temp.path().join("main repo");
+        let linked = temp.path().join("linked checkout");
+        let repo = Repository::init(&main).unwrap();
+        repo.set_head("refs/heads/working").unwrap();
+        let sig = git2::Signature::now("Tester", "test@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let oid = repo
+            .commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        let commit = repo.find_commit(oid).unwrap();
+        repo.remote("origin", "https://example.invalid/demo.git")
+            .unwrap();
+        let mut cfg = repo.config().unwrap();
+        for name in [
+            "working",
+            "topic/in-use",
+            "free",
+            "release/stable",
+            "main",
+            "no-merge",
+        ] {
+            if name != "working" {
+                repo.branch(name, &commit, false).unwrap();
+            }
+            cfg.set_str(&format!("branch.{name}.remote"), "origin")
+                .unwrap();
+            if name != "no-merge" {
+                cfg.set_str(
+                    &format!("branch.{name}.merge"),
+                    &format!("refs/heads/{name}"),
+                )
+                .unwrap();
+            }
+        }
+        let added = std::process::Command::new("git")
+            .current_dir(&main)
+            .args(["worktree", "add"])
+            .arg(&linked)
+            .arg("topic/in-use")
+            .output()
+            .unwrap();
+        assert!(
+            added.status.success(),
+            "{}",
+            String::from_utf8_lossy(&added.stderr)
+        );
+        for path in [&main, &linked] {
+            let report = GitReader::inspect_repo_hygiene(
+                &hygiene_project(path),
+                "",
+                "",
+                &["release/*".into()],
+            );
+            assert_eq!(report.error, None);
+            let gone = report.gone_upstream_branches;
+            assert_eq!(
+                gone.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+                ["free", "topic/in-use", "working"]
+            );
+            assert!(gone[0].worktree_path.is_none());
+            assert!(
+                same_file::is_same_file(gone[1].worktree_path.as_ref().unwrap(), &linked).unwrap()
+            );
+            assert!(
+                same_file::is_same_file(gone[2].worktree_path.as_ref().unwrap(), &main).unwrap()
+            );
+            assert_eq!(report.merged_stale_branches, ["free", "no-merge"]);
+        }
+        let tip = oid.to_string();
+        assert!(GitReader::verify_gone_branch(&main, "free", &tip).is_ok());
+        assert!(GitReader::verify_gone_branch(&main, "free", "outdated").is_err());
+        repo.reference("refs/remotes/origin/free", oid, true, "fetch")
+            .unwrap();
+        assert!(GitReader::verify_gone_branch(&main, "free", &tip).is_err());
+        assert!(
+            GitReader::inspect_repo_hygiene(&hygiene_project(&main), "", "", &[])
+                .gone_upstream_branches
+                .iter()
+                .all(|b| b.name != "free")
+        );
+    }
+
     #[test]
     fn test_inspect_repo_hygiene_detects_local_identity_and_merged_branch() {
         let temp = tempdir().expect("tempdir");
@@ -1725,24 +1913,9 @@ mod tests {
         repo.branch("feature/done", &base_commit, false)
             .expect("create feature branch");
 
-        let project = Project {
-            id: "demo-id".to_string(),
-            name: "demo".to_string(),
-            local_path: temp.path().to_string_lossy().to_string(),
-            remote_url: None,
-            remote_host: crate::models::RemoteHost::Local,
-            project_status: crate::models::ProjectStatus::Ready,
-            git_status: None,
-            created_at: String::new(),
-            last_synced: None,
-            last_activity: None,
-            favorite: false,
-            archived: false,
-            labels: Vec::new(),
-            description: None,
-            trusted: true,
-        };
-        let report = GitReader::inspect_repo_hygiene(&project, "Global User", "global@home.test");
+        let project = hygiene_project(temp.path());
+        let report =
+            GitReader::inspect_repo_hygiene(&project, "Global User", "global@home.test", &[]);
 
         assert!(report.error.is_none());
         assert_eq!(report.local_user_name.as_deref(), Some("Local Override"));

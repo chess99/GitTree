@@ -153,7 +153,11 @@ impl GitPool {
     }
 
     /// Inspect workspace hygiene in an isolated bounded task set so dashboard refresh is never starved.
-    pub async fn scan_workspace_hygiene(&self, projects: Vec<Project>) -> WorkspaceHygieneSummary {
+    pub async fn scan_workspace_hygiene(
+        &self,
+        projects: Vec<Project>,
+        protected: Vec<String>,
+    ) -> WorkspaceHygieneSummary {
         let identity = tokio::task::spawn_blocking(GitCli::get_global_identity)
             .await
             .ok()
@@ -170,10 +174,16 @@ impl GitPool {
             let sem = hygiene_sem.clone();
             let global_name = identity.name.clone();
             let global_email = identity.email.clone();
+            let protected = protected.clone();
             join_set.spawn(async move {
                 let _permit = sem.acquire().await.ok();
                 tokio::task::spawn_blocking(move || {
-                    GitReader::inspect_repo_hygiene(&project, &global_name, &global_email)
+                    GitReader::inspect_repo_hygiene(
+                        &project,
+                        &global_name,
+                        &global_email,
+                        &protected,
+                    )
                 })
                 .await
                 .ok()
@@ -208,7 +218,12 @@ impl GitPool {
         let large_repo_count = reports.iter().filter(|r| r.large_git_dir).count();
         let stale_branch_repo_count = reports
             .iter()
-            .filter(|r| !r.merged_stale_branches.is_empty() || !r.gone_upstream_branches.is_empty())
+            .filter(|r| {
+                !r.merged_stale_branches.is_empty()
+                    || r.gone_upstream_branches
+                        .iter()
+                        .any(|b| b.worktree_path.is_none())
+            })
             .count();
 
         WorkspaceHygieneSummary {

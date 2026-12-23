@@ -330,7 +330,7 @@ export interface RepoHygieneReport {
   gitDirSizeBytes: number;
   largeGitDir: boolean;
   mergedStaleBranches: string[];
-  goneUpstreamBranches: string[];
+  goneUpstreamBranches: { name: string; tip: string; worktreePath: string | null }[];
   error: string | null;
 }
 

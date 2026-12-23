@@ -447,12 +447,14 @@
       "identityLabel": "Identity",
       "branchesLabel": "Merged Branches",
       "goneBranchesLabel": "Gone Branches",
-      "branchesDeleted": "(deleted: {{branches}})",
-      "branchesSkipped": "({{count}} failed to delete)"
+      "branchesDeleted": "(deleted: {{branches}})"
     },
     "localIdentityDetail": "Local config: {{name}} <{{email}}>",
     "mergedList": "Merged into base: {{branches}}",
-    "goneList": "Remote upstream gone: {{branches}}",
+    "goneList": "Missing upstream · {{branches}}",
+    "inUse": "{{name}} is checked out in {{path}}. Switch branches there before cleanup.",
+    "branchChanged": "The branch or its upstream changed. Re-scan before deleting.",
+    "deleteFailed": "Git could not delete this branch.",
     "actions": {
       "unsetIdentity": "Use Global Identity",
       "runGc": "Run git gc",
@@ -461,7 +463,7 @@
       "openRepo": "Open"
     },
     "confirmCleanMerged": "Delete {{count}} merged local branch(es) in \"{{name}}\"? ({{branches}})",
-    "confirmCleanGone": "Force delete (git branch -D) {{count}} local branch(es) in \"{{name}}\" whose remote upstream is gone? Unmerged local commits on these branches will become dangling (recoverable via Reflog). ({{branches}})",
+    "confirmCleanGone": "Force delete {{count}} local branch(es) with missing upstreams in \"{{name}}\"? Unmerged commits may be lost. ({{branches}})",
     "toast": {
       "scanFailed": "Health check failed: {{error}}",
       "gcDone": "Ran git gc on {{name}}",
@@ -471,7 +473,8 @@
       "identityReset": "Cleared local identity override on {{name}}",
       "identityFailed": "Failed to reset local identity: {{error}}",
       "cleanedBranches": "Deleted {{count}} merged branch(es) in {{name}}",
-      "cleanBranchesNoneDeleted": "No merged branches could be deleted in {{name}}"
+      "cleanedGone": "Deleted {{count}} local branch(es) with missing upstreams in {{name}}",
+      "cleanBranchesFailed": "{{name}} · Failed to delete {{failed}} of {{total}} local branches"
     }
   },
   "toast": {
