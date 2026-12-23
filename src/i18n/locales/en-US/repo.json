@@ -72,6 +72,7 @@
     "same": "Both branches already point to the same commit.",
     "inProgress": "Finish the current Git operation first.",
     "dirty": "{{count}} changed files. Stash your work before aligning. A backup branch saves committed history only.",
+    "untrackedConflict": "Keep or Hard could overwrite the untracked file “{{path}}”. A backup branch will not save it. Move it outside the repository first.",
     "mode": "Reset mode",
     "keep": "Keep · Update files, stop on conflicting edits",
     "soft": "Soft · Keep the index and working files",

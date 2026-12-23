@@ -58,6 +58,7 @@ pub struct ResetPreview {
     pub ahead: usize,
     pub behind: usize,
     pub in_progress: bool,
+    pub untracked_conflict: Option<String>,
     pub rewrite: Option<UpstreamRewrite>,
 }
 
@@ -66,6 +67,72 @@ pub struct ResetPreview {
 pub struct ResetResult {
     pub result: GitExecResult,
     pub backup_branch: Option<String>,
+}
+
+/// Find the first untracked file (including ignored files) in the way of a
+/// checkout. Start from target paths so unrelated ignored trees stay untouched.
+fn untracked_conflict(repo: &Repository, target: Oid) -> anyhow::Result<Option<String>> {
+    let root = repo
+        .workdir()
+        .ok_or_else(|| anyhow::anyhow!("Missing worktree"))?;
+    let tree = repo.find_commit(target)?.tree()?;
+    let index = repo.index()?;
+    // The target is the old side. A deletion here means a path the reset adds.
+    let diff = repo.diff_tree_to_index(Some(&tree), Some(&index), None)?;
+    for delta in diff.deltas() {
+        if delta.status() != git2::Delta::Deleted {
+            continue;
+        }
+        let file = delta.old_file();
+        let path = file
+            .path()
+            .ok_or_else(|| anyhow::anyhow!("Invalid target path"))?;
+        let mut relative = std::path::PathBuf::new();
+        for part in path.components() {
+            anyhow::ensure!(
+                matches!(part, std::path::Component::Normal(_)),
+                "Invalid target path"
+            );
+            relative.push(part);
+            let full = root.join(&relative);
+            // Never follow a symlink to inspect what is behind it.
+            let metadata = match full.symlink_metadata() {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => return Err(e.into()),
+            };
+            if !metadata.is_dir() {
+                if index.get_path(&relative, 0).is_none() {
+                    return Ok(Some(relative.to_string_lossy().into_owned()));
+                }
+                break;
+            }
+            if relative == path && file.mode() != git2::FileMode::Commit {
+                // A target file replaces this whole directory. Tracked children
+                // alone are a normal tree change, even if an ignore rule matches.
+                for entry in walkdir::WalkDir::new(full).follow_root_links(false) {
+                    let entry = entry?;
+                    if !entry.file_type().is_dir() {
+                        let child = entry.path().strip_prefix(root)?;
+                        if index.get_path(child, 0).is_none() {
+                            return Ok(Some(child.to_string_lossy().into_owned()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Resolve once so the exact tree checked here is the one Git writes.
+pub(super) fn checked_target(path: &Path, revision: &str) -> anyhow::Result<Oid> {
+    let repo = Repository::open(path)?;
+    let target = repo.revparse_single(revision)?.peel_to_commit()?.id();
+    if let Some(conflict) = untracked_conflict(&repo, target)? {
+        anyhow::bail!("RESET_UNTRACKED:{conflict}");
+    }
+    Ok(target)
 }
 
 pub fn preview(path: &Path, remote_branch: &str) -> Result<ResetPreview, String> {
@@ -102,6 +169,7 @@ pub fn preview(path: &Path, remote_branch: &str) -> Result<ResetPreview, String>
         },
         ahead,
         behind,
+        untracked_conflict: untracked_conflict(&repo, target).map_err(|e| e.to_string())?,
         in_progress: repo.state() != RepositoryState::Clean,
         rewrite: detect_rewrite(&repo, reference, local, target),
     })
@@ -125,6 +193,11 @@ pub fn reset_to_remote(
     }
     if current.in_progress {
         return Err("RESET_IN_PROGRESS".into());
+    }
+    if matches!(mode, "keep" | "hard") {
+        if let Some(conflict) = current.untracked_conflict {
+            return Err(format!("RESET_UNTRACKED:{conflict}"));
+        }
     }
     let backup_branch = if backup {
         let repo = Repository::open(path).map_err(|e| e.to_string())?;
@@ -188,6 +261,112 @@ mod tests {
             .set_upstream(Some("origin/main"))
             .unwrap();
         (repo, initial)
+    }
+
+    fn target_with_file(repo: &Repository, path: &str) -> Oid {
+        let blob = repo.blob(b"remote").unwrap();
+        let mut root = repo.treebuilder(None).unwrap();
+        if let Some((folder, name)) = path.split_once('/') {
+            let mut sub = repo.treebuilder(None).unwrap();
+            sub.insert(name, blob, 0o100644).unwrap();
+            root.insert(folder, sub.write().unwrap(), 0o040000).unwrap();
+        } else {
+            root.insert(path, blob, 0o100644).unwrap();
+        }
+        let tree = repo.find_tree(root.write().unwrap()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let tip = repo
+            .commit(None, &sig, &sig, "target", &tree, &[&head])
+            .unwrap();
+        repo.reference(REMOTE, tip, true, "fetch").unwrap();
+        tip
+    }
+
+    #[test]
+    fn ignored_obstructions_block_both_reset_entry_points_even_after_preview() {
+        for (local, target) in [
+            (".env", ".env"),
+            (".env", ".env/config"),
+            (".env/secret", ".env"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let (repo, base) = setup(path);
+            let tip = target_with_file(&repo, target);
+            std::fs::write(repo.path().join("info/exclude"), ".env\n").unwrap();
+            let before = preview(path, "origin/main").unwrap();
+            assert!(before.untracked_conflict.is_none());
+            let file = path.join(local);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "private").unwrap();
+            let after = preview(path, "origin/main").unwrap();
+            assert_eq!(after.snapshot.dirty, 0);
+            let conflict = after.untracked_conflict.unwrap();
+            assert_eq!(Path::new(&conflict), Path::new(local));
+            for mode in ["keep", "hard"] {
+                let err = reset_to_remote(path, &before.snapshot, mode, true).unwrap_err();
+                assert_eq!(err, format!("RESET_UNTRACKED:{conflict}"));
+                let result = GitCli::reset_to_commit(path, &tip.to_string(), mode);
+                assert!(!result.success);
+                assert_eq!(result.stderr, err);
+                assert_eq!(repo.head().unwrap().target(), Some(base));
+                assert_eq!(repo.branches(Some(BranchType::Local)).unwrap().count(), 1);
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), "private");
+            }
+        }
+    }
+
+    #[test]
+    fn replacing_a_tracked_directory_checks_only_untracked_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let (repo, _) = setup(path);
+        let initial = target_with_file(&repo, "config/default");
+        let checkout = GitCli::reset_to_commit(path, &initial.to_string(), "hard");
+        assert!(checkout.success, "{}", checkout.stderr);
+        let tip = target_with_file(&repo, "config");
+        std::fs::write(repo.path().join("info/exclude"), "config/\n").unwrap();
+        assert!(untracked_conflict(&repo, tip).unwrap().is_none());
+
+        let private = path.join("config/local");
+        std::fs::write(&private, "private").unwrap();
+        let review = preview(path, "origin/main").unwrap();
+        assert_eq!(review.snapshot.dirty, 0);
+        assert_eq!(
+            review.untracked_conflict.as_deref().map(Path::new),
+            Some(Path::new("config/local"))
+        );
+        let blocked = GitCli::reset_to_commit(path, &tip.to_string(), "hard");
+        assert!(!blocked.success);
+        assert_eq!(std::fs::read_to_string(private).unwrap(), "private");
+        assert_eq!(repo.head().unwrap().target(), Some(initial));
+    }
+
+    #[test]
+    fn ignored_siblings_and_resets_that_leave_the_worktree_alone_are_allowed() {
+        for mode in ["keep", "hard", "soft", "mixed"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let (repo, _) = setup(path);
+            let writes_files = matches!(mode, "keep" | "hard");
+            let target = if writes_files {
+                "cache/other"
+            } else {
+                "cache/key"
+            };
+            let tip = target_with_file(&repo, target);
+            std::fs::write(repo.path().join("info/exclude"), "cache/\n").unwrap();
+            std::fs::create_dir(path.join("cache")).unwrap();
+            let file = path.join("cache/key");
+            std::fs::write(&file, "private").unwrap();
+            let review = preview(path, "origin/main").unwrap();
+            assert_eq!(review.untracked_conflict.is_none(), writes_files);
+            let reset = reset_to_remote(path, &review.snapshot, mode, false).unwrap();
+            assert!(reset.result.success, "{mode}: {}", reset.result.stderr);
+            assert_eq!(repo.head().unwrap().target(), Some(tip));
+            assert_eq!(std::fs::read_to_string(file).unwrap(), "private");
+        }
     }
 
     #[test]

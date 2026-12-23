@@ -102,7 +102,7 @@ SourceTree 擅长单仓库基础图形化操作，但在同时维护数十个微
   - 基于 `@tanstack/react-virtual` 虚拟滚动 + **SVG 分支轨道拓扑连线**，支持按提交信息、SHA、作者搜索，内置 **未提交改动快捷面板**，点击提交联动查看变更文件与 Diff。
   - **提交详情弹窗**：查看完整 40 位 SHA、可点击跳转的父级提交、作者几何头像与邮箱、含时区的完整提交日期、分支/Tag 引用及一键复制操作。
   - 完整历史操作：`Checkout`、新建分支/Tag、`Merge`（可选 `--no-ff`）、`Rebase`、**可视化 Interactive Rebase 编排器**（拖拽排序 + `Pick / Reword / Squash / Fixup / Drop` + 冲突 Continue/Abort）、`Cherry-pick`、`Revert`、`Reset`（`soft` / `mixed` / `keep` / `hard`）。
-  - **对齐远程分支**。右键远程分支可预览并比较本地与远程版本，默认先备份当前提交，再用 `reset --keep` 对齐。备份不含未提交的改动。若本地 reflog 能确认远端历史被重写，项目卡片和 Pull 弹窗会提示检查重写前后差异，批量 Pull 和 Push 会跳过该仓库。
+  - **对齐远程分支**。右键远程分支可预览并比较本地与远程版本，默认先备份当前提交，再用 `reset --keep` 对齐。备份不含未提交的改动。如果目标路径可能覆盖未跟踪的文件（包括被 Git 忽略的文件），Keep 和 Hard 会停止并提示冲突路径。若本地 reflog 能确认远端历史被重写，项目卡片和 Pull 弹窗会提示检查重写前后差异，批量 Pull 和 Push 会跳过该仓库。
   - **Git Bisect 图形化向导**：顶部引导条展示剩余步数与候选数，提供 `Good / Bad / Skip / Reset` 快捷操作并在提交图谱实时高亮 `BAD` / `GOOD` / `SKIP` / `BISECT` / `CULPRIT` 节点。
 - **分支、标签、贮藏、Worktree、Submodule 与操作时光机**：
   - 按 `/` 层级树展示本地与远程分支、设置/取消上游追踪、轻量/附注 Tag 管理、Stash 保存/Diff 预览/Apply/Pop/Drop。Stash 预览可查看其中保存的未跟踪文件。

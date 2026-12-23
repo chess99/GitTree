@@ -58,7 +58,9 @@ function ResetForm({ path, target }: { path: string; target: string }) {
   const snapshot = preview?.snapshot;
   const requireName = snapshot && (isProtectedBranch(snapshot.localBranch, protectedBranches) || !backup);
   const sameTip = snapshot && snapshot.localOid === snapshot.remoteOid;
-  const disabled = !preview || !trusted || busy || transferring || sameTip ||
+  const writesFiles = mode === 'keep' || mode === 'hard';
+  const conflict = preview?.untrackedConflict;
+  const disabled = (writesFiles && !!conflict) || !preview || !trusted || busy || transferring || sameTip ||
     preview.inProgress || (mode === 'hard' && preview.snapshot.dirty > 0) ||
     (requireName && confirmation !== snapshot.localBranch);
 
@@ -74,8 +76,12 @@ function ResetForm({ path, target }: { path: string; target: string }) {
       const { result, backupBranch } = await tauriApi.gitResetToRemote(
         path, snapshot, mode, backup, requireName ? confirmation : undefined
       );
-      const store = useRepoStore.getState();
       if (backupBranch) toast.success(t('repo:remoteReset.saved', { name: backupBranch }));
+      if (result.stderr.startsWith('RESET_UNTRACKED:')) {
+        setRevision((n) => n + 1);
+        return;
+      }
+      const store = useRepoStore.getState();
       if (store.currentRepoPath === path) {
         useRepoStore.setState({
           lastCmdResult: {
@@ -95,7 +101,9 @@ function ResetForm({ path, target }: { path: string; target: string }) {
       else toast.success(t('repo:toast.resetDone', { mode, sha: snapshot.remoteOid.slice(0, 8) }));
     } catch (err) {
       const message = String(err);
-      if (message.startsWith('RESET_')) {
+      if (message.startsWith('RESET_UNTRACKED:')) {
+        setRevision((n) => n + 1);
+      } else if (message.startsWith('RESET_')) {
         setPreview(null);
         setError(t('repo:remoteReset.changed'));
       } else {
@@ -162,7 +170,14 @@ function ResetForm({ path, target }: { path: string; target: string }) {
               ) : preview.ahead > 0 && preview.behind > 0 ? <p>{t('repo:remoteReset.unknown')}</p> : null}
               {sameTip && <p>{t('repo:remoteReset.same')}</p>}
               {preview.inProgress && <p role="alert">{t('repo:remoteReset.inProgress')}</p>}
-              {snapshot.dirty > 0 && (
+              {conflict && (
+                <div role="alert" className="flex items-center gap-3 rounded-lg bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+                  <span className="min-w-0 break-words">{t('repo:remoteReset.untrackedConflict', { path: conflict })}</span>
+                  <button disabled={busy} className="shrink-0 font-semibold underline"
+                    onClick={() => setRevision((n) => n + 1)}>{t('common:actions.refresh')}</button>
+                </div>
+              )}
+              {!conflict && snapshot.dirty > 0 && (
                 <div className="flex items-center justify-between gap-3 text-amber-700 dark:text-amber-300">
                   <span>{t('repo:remoteReset.dirty', { count: snapshot.dirty })}</span>
                   <button className="shrink-0 font-semibold underline" disabled={busy || transferring || !trusted}

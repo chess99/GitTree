@@ -16,6 +16,7 @@ export interface ResetPreview {
   ahead: number;
   behind: number;
   inProgress: boolean;
+  untrackedConflict: string | null;
   rewrite: UpstreamRewrite | null;
 }
 

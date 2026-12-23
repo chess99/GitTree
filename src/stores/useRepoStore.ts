@@ -877,6 +877,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const sha = commitId.slice(0, 7);
     try {
       const res = await tauriApi.gitResetToCommit(currentRepoPath, commitId, mode, confirmBranch);
+      const prefix = 'RESET_UNTRACKED:';
+      if (res.stderr.startsWith(prefix)) {
+        res.stderr = i18n.t('repo:remoteReset.untrackedConflict', { path: res.stderr.slice(prefix.length) });
+      }
       set({
         lastCmdResult: {
           ...res,

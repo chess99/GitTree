@@ -13,7 +13,7 @@ const preview: ResetPreview = {
     localBranch: 'main', localOid: 'a'.repeat(40), remoteBranch: 'origin/main',
     remoteOid: 'b'.repeat(40), dirty: 0,
   },
-  ahead: 230, behind: 540, inProgress: false,
+  ahead: 230, behind: 540, inProgress: false, untrackedConflict: null,
   rewrite: { previousTip: 'c'.repeat(40), localCommits: 2 },
 };
 
@@ -76,6 +76,29 @@ it('blocks Hard with local changes and requires confirmation to skip backup', as
   expect(screen.getByRole('button', { name: 'Reset local branch' })).toBeDisabled();
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'topic' } });
   expect(screen.getByRole('button', { name: 'Reset local branch' })).toBeEnabled();
+});
+
+it('shows an ignored collision discovered at execution and blocks only modes that write files', async () => {
+  const clean = { ...preview, snapshot: { ...preview.snapshot, localBranch: 'topic' } };
+  vi.mocked(invoke).mockResolvedValueOnce(clean).mockRejectedValueOnce('RESET_UNTRACKED:.env')
+    .mockResolvedValueOnce({ ...clean, untrackedConflict: '.env' }).mockResolvedValueOnce(clean);
+  render(<RemoteResetModal />);
+  await screen.findByRole('combobox');
+  const reset = () => screen.getByRole('button', { name: 'Reset local branch' });
+  fireEvent.click(reset());
+  expect(await screen.findByRole('alert')).toHaveTextContent('.env');
+  const mode = screen.getByRole('combobox');
+  expect(reset()).toBeDisabled();
+  fireEvent.change(mode, { target: { value: 'hard' } });
+  expect(reset()).toBeDisabled();
+  for (const value of ['mixed', 'soft']) {
+    fireEvent.change(mode, { target: { value } });
+    expect(reset()).toBeEnabled();
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByRole('combobox')).toHaveValue('keep');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(reset()).toBeEnabled();
 });
 
 it('allows inspection but prevents changes in an untrusted repository', async () => {
