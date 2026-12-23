@@ -25,6 +25,7 @@ import type {
   WorkspaceHygieneSummary,
   HygieneAction,
   HygieneOutcome,
+  IntegrityReport,
   WorktreeInfo,
   ReflogEntry,
   RepoInsightsSummary,
@@ -93,6 +94,9 @@ export const tauriApi = {
   getProjectWorktrees: () => invoke<Record<string, WorktreeInfo[]>>('get_project_worktrees'),
   runHygieneAction: (projectId: string, repoPath: string, action: HygieneAction) =>
     invoke<HygieneOutcome>('run_hygiene_action', { projectId, repoPath, action }),
+  checkIntegrity: (projectId: string, repoPath: string, progress: Channel<string>) =>
+    invoke<IntegrityReport>('check_repository_integrity', { projectId, repoPath, progress }),
+  cancelIntegrity: (id: number) => invoke<boolean>('cancel_git_transfer', { id }),
   getBranches: (repoPath: string) => invoke<BranchInfo[]>('get_branches', { repoPath }),
   getRemotes: (repoPath: string) => invoke<RemoteInfo[]>('get_remotes', { repoPath }),
   gitRemoteAdd: (repoPath: string, name: string, url: string) =>

@@ -6,8 +6,10 @@ import { tauriApi } from '../../lib/tauri';
 import { useConfirmStore } from '../../stores/useConfirmStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import { summarize, useHygieneStore } from '../../stores/useHygieneStore';
-import type { HygieneBranch, HygieneOutcome, RepoHygieneReport } from '../../types';
+import type { HygieneBranch, HygieneOutcome, IntegrityReport, RepoHygieneReport } from '../../types';
 import { WorkspaceHygieneModal } from './WorkspaceHygieneModal';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class { id = 47; } }));
 
 const merged: HygieneBranch = { name: 'topic/old', tip: 'ab123456', upstreamGone: true, state: 'merged' };
 const busy: HygieneBranch = { name: 'topic/active', tip: 'cf123456', upstreamGone: true, state: 'checkedOut', path: '/work/linked' };
@@ -130,4 +132,72 @@ it('keeps another repo responsive without allowing duplicate work or a stale ful
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '/REPOS/' } });
   expect(screen.getAllByRole('article')).toHaveLength(1);
   expect(screen.getByRole('article', { name: 'other' })).toBeVisible();
+});
+
+const integrity: IntegrityReport = {
+  status: 'clean', elapsedMs: 75000, exitCode: 0, partialClone: false, missingCommits: 0,
+  missingOther: 0, referenceErrors: false, packsWithoutIndex: [], diagnostics: [], truncated: false,
+};
+
+it('runs integrity checks only on demand and never as part of a scan', async () => {
+  const check = vi.spyOn(tauriApi, 'checkIntegrity').mockResolvedValue(integrity);
+  show(app);
+  fireEvent.click(await screen.findByTitle('More actions'));
+  expect(check).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Check integrity' }));
+  expect(await screen.findByText('Integrity check passed')).toBeVisible();
+  expect(screen.getByText('01:15')).toBeVisible();
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(tauriApi.scanWorkspaceHygiene).toHaveBeenCalledTimes(1);
+});
+
+it('promotes the check on object errors and copies a categorized report without rerunning GC', async () => {
+  const sha = 'a'.repeat(40);
+  const gc = vi.spyOn(tauriApi, 'runHygieneAction').mockResolvedValue(outcome(app, {
+    error: `error: commit ${sha} exists in commit-graph but not in the object database`,
+  }));
+  vi.spyOn(tauriApi, 'checkIntegrity').mockResolvedValue({
+    ...integrity, status: 'issues', partialClone: true, exitCode: 2,
+    missingCommits: 1, packsWithoutIndex: ['pack-example.pack'], diagnostics: [`missing commit ${sha}`],
+  });
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(undefined);
+  show(app);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run git gc' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Check integrity' }));
+  expect(await screen.findByText('Repository integrity issues found')).toBeVisible();
+  expect(screen.getByText(/The previous git gc/)).toBeVisible();
+  expect(screen.queryByText(/Check repository integrity before retrying/)).toBeNull();
+  expect(screen.getByText(/Missing commits · 1/)).toHaveTextContent('Packs without indexes · 1');
+  expect(screen.getByText(/Partial clone/)).toBeVisible();
+  fireEvent.click(screen.getByText('View report'));
+  expect(screen.getByText(/pack-example.pack/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Copy report' }));
+  expect(copy).toHaveBeenCalledWith(expect.stringContaining(`missing commit ${sha}`));
+  expect(copy).toHaveBeenCalledWith(expect.stringContaining('pack-example.pack'));
+  expect(gc).toHaveBeenCalledTimes(1);
+});
+
+it('keeps progress across close, cancels the right task and ignores late events', async () => {
+  let finish!: (outcome: IntegrityReport) => void;
+  const check = vi.spyOn(tauriApi, 'checkIntegrity').mockImplementation((_id, _path, channel) => {
+    channel.onmessage('Checking objects:  35% (35/100)');
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  const cancel = vi.spyOn(tauriApi, 'cancelIntegrity').mockResolvedValue(true);
+  show(app);
+  fireEvent.click(await screen.findByTitle('More actions'));
+  fireEvent.click(screen.getByRole('button', { name: 'Check integrity' }));
+  const channel = check.mock.calls[0][2];
+  expect(screen.getByRole('progressbar')).toHaveAttribute('value', '35');
+  expect(screen.getByRole('button', { name: 'Run git gc' })).toBeDisabled();
+  cleanup();
+  modal();
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  expect(cancel).toHaveBeenCalledWith(channel.id);
+  finish({ ...integrity, status: 'cancelled', exitCode: -2 });
+  expect(await screen.findByText('Integrity check cancelled')).toBeVisible();
+  channel.onmessage('Checking objects: 100% (100/100)');
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Run git gc' })).toBeEnabled();
+  expect(screen.queryByText('Integrity check passed')).toBeNull();
 });

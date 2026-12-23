@@ -461,20 +461,52 @@
     "running": {
       "gc": "Running git gc…",
       "branches": "Deleting branches…",
-      "identity": "Updating identity…"
+      "identity": "Updating identity…",
+      "integrity": "Checking integrity…"
     },
     "failed": {
       "gc": "git gc failed",
       "branches": "Branch cleanup failed",
-      "identity": "Could not reset identity"
+      "identity": "Could not reset identity",
+      "integrity": "Integrity check failed"
     },
     "missingCommit": "Git cannot read commit {{sha}} from the object database. Check repository integrity before retrying.",
+    "previousMissingCommit": "The previous git gc could not read commit {{sha}}.",
     "details": "Show Git output",
     "deleted": "{{deleted}} deleted · {{skipped}} skipped",
     "identityReset": "Global identity restored",
     "gcDone": "git gc completed",
     "gcSize": "git gc completed · {{before}} → {{after}}",
-    "saved": "({{saved}} saved)"
+    "saved": "({{saved}} saved)",
+    "integrity": {
+      "check": "Check integrity",
+      "cancelling": "Cancelling…",
+      "phase": {
+        "starting": "Checking local repository…",
+        "directories": "Checking object directories",
+        "objects": "Verifying objects",
+        "connectivity": "Checking connectivity",
+        "graph": "Verifying commit graph",
+        "packs": "Verifying pack indexes"
+      },
+      "status": {
+        "clean": "Integrity check passed",
+        "warnings": "Integrity check found warnings",
+        "issues": "Repository integrity issues found",
+        "failed": "Integrity check could not finish",
+        "cancelled": "Integrity check cancelled"
+      },
+      "commits": "Missing commits · {{count}}",
+      "objects": "Other missing objects · {{count}}",
+      "references": "Invalid references or reflog entries",
+      "packs": "Packs without indexes · {{count}}",
+      "partial": "Partial clone. Git allows promised objects to remain on the remote.",
+      "packsNote": "Unindexed packs may contain useful data. Keep them until you verify their contents.",
+      "truncated": "Showing the first 256 distinct messages.",
+      "details": "View report",
+      "copy": "Copy report",
+      "exit": "Exit code {{code}}"
+    }
   },
   "toast": {
     "loadFailed": "Failed to load projects: {{error}}",

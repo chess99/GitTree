@@ -362,6 +362,19 @@ export interface HygieneOutcome {
   failures: { name: string; reason: string }[];
 }
 
+export interface IntegrityReport {
+  status: 'clean' | 'warnings' | 'issues' | 'failed' | 'cancelled';
+  elapsedMs: number;
+  partialClone: boolean;
+  missingCommits: number;
+  missingOther: number;
+  referenceErrors: boolean;
+  packsWithoutIndex: string[];
+  diagnostics: string[];
+  truncated: boolean;
+  exitCode: number;
+}
+
 export interface WorktreeInfo {
   name: string;
   path: string;

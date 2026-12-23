@@ -3,6 +3,7 @@ pub mod graph;
 pub mod hygiene;
 mod image_diff;
 pub mod insights;
+pub mod integrity;
 pub mod pool;
 pub mod push_check;
 pub mod reader;

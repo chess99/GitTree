@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 import { X, ShieldCheck, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { formatBytes } from '../../lib/hygiene';
@@ -13,7 +14,10 @@ interface WorkspaceHygieneModalProps {
 
 export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModalProps) {
   const { t } = useTranslation(['dashboard', 'common']);
-  const { scan, baseline, loading, scanError, pending, results, rescan } = useHygieneStore();
+  const { scan, baseline, loading, scanError, pending, results, rescan } = useHygieneStore(
+    useShallow(({ scan, baseline, loading, scanError, pending, results, rescan }) =>
+      ({ scan, baseline, loading, scanError, pending, results, rescan }))
+  );
   const [filterMode, setFilterMode] = useState<'issues' | 'all'>('issues');
   const [query, setQuery] = useState('');
   const [excluded, setExcluded] = useState<Record<string, Set<string>>>({});

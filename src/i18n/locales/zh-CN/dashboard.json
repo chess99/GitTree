@@ -461,20 +461,52 @@
     "running": {
       "gc": "正在执行 git gc…",
       "branches": "正在删除分支…",
-      "identity": "正在更新身份…"
+      "identity": "正在更新身份…",
+      "integrity": "正在检查完整性…"
     },
     "failed": {
       "gc": "git gc 失败",
       "branches": "分支清理失败",
-      "identity": "身份重置失败"
+      "identity": "身份重置失败",
+      "integrity": "完整性检查失败"
     },
     "missingCommit": "Git 无法从对象库读取提交 {{sha}}。请先检查仓库完整性，再重试。",
+    "previousMissingCommit": "上次执行 git gc 时无法读取提交 {{sha}}。",
     "details": "查看 Git 输出",
     "deleted": "已删除 {{deleted}} 个 · 已跳过 {{skipped}} 个",
     "identityReset": "已恢复全局身份",
     "gcDone": "git gc 已完成",
     "gcSize": "git gc 已完成 · {{before}} → {{after}}",
-    "saved": "（释放 {{saved}}）"
+    "saved": "（释放 {{saved}}）",
+    "integrity": {
+      "check": "检查完整性",
+      "cancelling": "正在取消…",
+      "phase": {
+        "starting": "正在检查本地仓库…",
+        "directories": "检查对象目录",
+        "objects": "校验 Git 对象",
+        "connectivity": "检查对象引用关系",
+        "graph": "校验提交图",
+        "packs": "校验 pack 索引"
+      },
+      "status": {
+        "clean": "完整性检查通过",
+        "warnings": "完整性检查发现警告",
+        "issues": "发现仓库完整性问题",
+        "failed": "完整性检查未能完成",
+        "cancelled": "已取消完整性检查"
+      },
+      "commits": "缺失提交对象 {{count}} 个",
+      "objects": "其他缺失对象 {{count}} 个",
+      "references": "存在无效引用或引用日志记录",
+      "packs": "缺少索引的 pack 文件 {{count}} 个",
+      "partial": "部分克隆允许部分对象仅保存在远端，检查遵循 Git 的判定。",
+      "packsNote": "无索引的 pack 文件可能包含有用数据，请保留并核实其内容。",
+      "truncated": "仅保留前 256 条不同的诊断信息。",
+      "details": "查看详细报告",
+      "copy": "复制报告",
+      "exit": "退出码 {{code}}"
+    }
   },
   "toast": {
     "loadFailed": "加载项目列表失败: {{error}}",

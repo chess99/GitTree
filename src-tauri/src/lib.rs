@@ -230,6 +230,7 @@ pub fn run() {
             commands::get_project_sparklines,
             commands::get_project_worktrees,
             commands::run_hygiene_action,
+            commands::check_repository_integrity,
             commands::get_branches,
             commands::get_remotes,
             commands::git_remote_add,

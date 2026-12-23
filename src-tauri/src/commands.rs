@@ -545,13 +545,7 @@ pub async fn get_project_worktrees(
     Ok(state.git_pool.collect_workspace_worktrees(projects).await)
 }
 
-#[tauri::command]
-pub async fn run_hygiene_action(
-    state: State<'_, AppState>,
-    project_id: String,
-    repo_path: String,
-    action: crate::git::hygiene::Action,
-) -> Result<crate::git::hygiene::Outcome, String> {
+fn hygiene_project(state: &AppState, project_id: &str, repo_path: &str) -> Result<Project, String> {
     let project = state
         .store
         .active_projects()
@@ -561,7 +555,33 @@ pub async fn run_hygiene_action(
     if !project.trusted {
         return Err(UNTRUSTED_REPOSITORY.into());
     }
-    ensure_registered_repo(&state, &repo_path)?;
+    ensure_registered_repo(state, repo_path)?;
+    Ok(project)
+}
+
+#[tauri::command]
+pub async fn check_repository_integrity(
+    state: State<'_, AppState>,
+    project_id: String,
+    repo_path: String,
+    progress: Progress,
+) -> Result<crate::git::integrity::Report, String> {
+    hygiene_project(&state, &project_id, &repo_path)?;
+    let path = PathBuf::from(repo_path);
+    let transfer = Transfer::reserve(&path, progress)?;
+    tokio::task::spawn_blocking(move || crate::git::integrity::check(&path, transfer))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_hygiene_action(
+    state: State<'_, AppState>,
+    project_id: String,
+    repo_path: String,
+    action: crate::git::hygiene::Action,
+) -> Result<crate::git::hygiene::Outcome, String> {
+    let project = hygiene_project(&state, &project_id, &repo_path)?;
     let protected = state.store.load_settings().protected_branches;
     let reservation = Transfer::reserve(Path::new(&repo_path), Progress::new(|_| Ok(())))?;
     tokio::task::spawn_blocking(move || {

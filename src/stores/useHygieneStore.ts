@@ -1,14 +1,34 @@
 import { create } from 'zustand';
+import { Channel } from '@tauri-apps/api/core';
 import { tauriApi } from '../lib/tauri';
-import type { HygieneAction, HygieneOutcome, RepoHygieneReport, WorkspaceHygieneSummary } from '../types';
+import type { HygieneAction, HygieneOutcome, IntegrityReport, RepoHygieneReport, WorkspaceHygieneSummary } from '../types';
 import { useWorkspaceStore } from './useWorkspaceStore';
 
-type Kind = HygieneAction['kind'];
+type Task = HygieneAction | { kind: 'integrity' };
+type Kind = Task['kind'];
+
+interface CheckProgress {
+  channelId: number;
+  started: number;
+  phase: 'starting' | 'directories' | 'objects' | 'connectivity' | 'graph' | 'packs';
+  percent?: number;
+  cancelling: boolean;
+}
+
+function parseProgress(line: string): Pick<CheckProgress, 'phase' | 'percent'> {
+  const phase = /commit[ -]graph/i.test(line) ? 'graph'
+    : /multi[ -]pack|pack[ -]index/i.test(line) ? 'packs'
+    : /object directories/i.test(line) ? 'directories'
+    : /connectivity/i.test(line) ? 'connectivity' : 'objects';
+  const percent = /\b(\d{1,3})%/.exec(line);
+  return { phase, percent: percent ? Number(percent[1]) : undefined };
+}
 
 export interface HygieneResult extends Omit<HygieneOutcome, 'report'> {
   kind: Kind;
   beforeBytes: number;
   afterBytes: number | null;
+  integrity?: IntegrityReport;
 }
 
 export function needsAttention(report: RepoHygieneReport) {
@@ -26,7 +46,8 @@ export function summarize(reports: RepoHygieneReport[]) {
 }
 
 export function failed(result: HygieneResult) {
-  return !!result.error || result.failures.length > 0;
+  return !!result.error || result.failures.length > 0 ||
+    !!(result.integrity && !['clean', 'cancelled'].includes(result.integrity.status));
 }
 
 interface HygieneState {
@@ -35,9 +56,11 @@ interface HygieneState {
   loading: boolean;
   scanError: string | null;
   pending: Record<string, Kind>;
+  checks: Record<string, CheckProgress>;
+  cancelCheck: (id: string) => Promise<void>;
   results: Record<string, HygieneResult[]>;
   rescan: () => Promise<void>;
-  run: (report: RepoHygieneReport, action: HygieneAction) => Promise<void>;
+  run: (report: RepoHygieneReport, action: Task) => Promise<void>;
   dismiss: (id: string, kind: Kind) => void;
 }
 
@@ -48,6 +71,7 @@ export const useHygieneStore = create<HygieneState>((set, get) => ({
   loading: false,
   scanError: null,
   pending: {},
+  checks: {},
   results: {},
 
   rescan: async () => {
@@ -70,29 +94,57 @@ export const useHygieneStore = create<HygieneState>((set, get) => ({
     }
   },
 
+  cancelCheck: async (id) => {
+    const task = get().checks[id];
+    if (!task || task.cancelling) return;
+    set((s) => ({ checks: { ...s.checks, [id]: { ...task, cancelling: true } } }));
+    const accepted = await tauriApi.cancelIntegrity(task.channelId).catch(() => false);
+    if (!accepted && get().checks[id]?.channelId === task.channelId) {
+      set((s) => ({ checks: { ...s.checks, [id]: { ...s.checks[id], cancelling: false } } }));
+    }
+  },
+
   run: async (report, action) => {
     const { projectId: id, localPath } = report;
     const { scan, pending, loading, scanError } = get();
-    if (!scan?.reports.includes(report) || !report.trusted || report.error || pending[id] || loading || scanError) return;
+    if (!scan?.reports.includes(report) || !report.trusted || pending[id] || loading || scanError) return;
+    if (report.error && action.kind !== 'integrity') return;
     set({ pending: { ...pending, [id]: action.kind } });
     let result: HygieneOutcome;
+    let integrity: IntegrityReport | undefined;
     try {
-      result = await tauriApi.runHygieneAction(id, localPath, action);
+      if (action.kind === 'integrity') {
+        const channel = new Channel<string>();
+        const task: CheckProgress = { channelId: channel.id, started: Date.now(), phase: 'starting', cancelling: false };
+        set((s) => ({ checks: { ...s.checks, [id]: task } }));
+        channel.onmessage = (line) => {
+          const active = get().checks[id];
+          if (!active || active.channelId !== channel.id || active.cancelling) return;
+          set((s) => ({ checks: { ...s.checks, [id]: { ...active, ...parseProgress(line) } } }));
+        };
+        integrity = await tauriApi.checkIntegrity(id, localPath, channel);
+        result = { report, error: null, deleted: [], failures: [] };
+      } else {
+        result = await tauriApi.runHygieneAction(id, localPath, action);
+      }
     } catch (error) {
       result = { report, error: String(error), deleted: [], failures: [] };
     }
     const { report: updated, ...outcome } = result;
     const entry: HygieneResult = {
-      kind: action.kind, ...outcome, beforeBytes: report.gitDirSizeBytes,
+      kind: action.kind, ...outcome, integrity, beforeBytes: report.gitDirSizeBytes,
       afterBytes: updated.error ? null : updated.gitDirSizeBytes,
     };
     // Apply to the latest scan, not the one captured before another repo finished.
     set((state) => {
       const remaining = { ...state.pending };
+      const checks = { ...state.checks };
       delete remaining[id];
+      delete checks[id];
       const current = state.scan!;
       return {
         pending: remaining,
+        checks,
         scan: { ...current, reports: current.reports.map((r) => r === report ? updated : r) },
         results: {
           ...state.results,

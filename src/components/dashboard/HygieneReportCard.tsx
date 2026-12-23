@@ -2,12 +2,13 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, Copy, ExternalLink, GitBranch, HardDrive, RefreshCw, Trash2, UserCheck, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { copyText } from '../../lib/clipboard';
-import { formatBytes, summarizeGitError } from '../../lib/hygiene';
+import { formatBytes, isObjectError, summarizeGitError } from '../../lib/hygiene';
 import { confirmDialog } from '../../stores/useConfirmStore';
 import { failed, useHygieneStore, type HygieneResult } from '../../stores/useHygieneStore';
 import { useRepoStore } from '../../stores/useRepoStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import type { HygieneBranch, RepoHygieneReport } from '../../types';
+import { IntegrityAction, IntegrityProgress, IntegrityResult } from './RepositoryIntegrity';
 
 const actionButton = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg font-medium border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed';
 const link = 'inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 hover:underline text-xs font-medium shrink-0';
@@ -30,7 +31,13 @@ export function HygieneReportCard({ report, onClose, excluded = new Set(), setEx
   const eligible = branches.filter((b) => b.state === 'merged');
   const selected = eligible.filter((b) => !excluded.has(branchKey(b)));
   const disabled = !!(pending || scanning || report.error || !report.trusted);
-  const retryGc = results?.some((r) => r.kind === 'gc' && failed(r));
+  const gcError = results?.find((r) => r.kind === 'gc')?.error;
+  const latestCheck = results?.find((r) => r.kind === 'integrity' || r.kind === 'gc')?.integrity;
+  const checked = latestCheck && !['failed', 'cancelled'].includes(latestCheck.status);
+  const checkFirst = !!gcError && isObjectError(gcError) && latestCheck?.status !== 'clean';
+  const integrityAction = pending !== 'integrity' && (
+    <IntegrityAction report={report} primary={checkFirst} disabled={!!pending || scanning || !report.trusted} />
+  );
 
   const open = (tip?: string) => {
     const ws = useWorkspaceStore.getState();
@@ -80,16 +87,24 @@ export function HygieneReportCard({ report, onClose, excluded = new Set(), setEx
             onClick={() => void run(report, { kind: 'identity' })}>
             <UserCheck size={14} />{t('dashboard:hygiene.actions.unsetIdentity')}
           </button>}
+          {checkFirst && integrityAction}
           <button type="button" disabled={disabled} className={actionButton} onClick={() => void run(report, { kind: 'gc' })}>
-            <HardDrive size={14} />{t(retryGc ? 'dashboard:hygiene.actions.retryGc' : 'dashboard:hygiene.actions.runGc')}
+            <HardDrive size={14} />{t(gcError ? 'dashboard:hygiene.actions.retryGc' : 'dashboard:hygiene.actions.runGc')}
           </button>
           <button type="button" className={link + ' px-1.5'} onClick={() => open()}>
             <ExternalLink size={13} />{t('dashboard:hygiene.actions.openRepo')}
           </button>
+          {!checkFirst && integrityAction}
         </div>
       </div>
 
       {report.error && <div className="px-3.5 pb-3"><GitError output={report.error} /></div>}
+      {pending === 'integrity' && <IntegrityProgress id={id} />}
+      {pending !== 'integrity' && results?.filter((r) => r.kind === 'integrity').map((result) => result.integrity
+        ? <IntegrityResult key={result.kind} report={result.integrity} project={report.projectName}
+            onDismiss={() => useHygieneStore.getState().dismiss(id, 'integrity')} />
+        : <ActionResult key={result.kind} result={result} id={id} />
+      )}
       {branches.length > 0 && (
         <section className="border-t border-gray-100 dark:border-gray-800 px-3.5 py-2.5">
           <div className="flex gap-2 flex-wrap justify-between items-center mb-1">
@@ -141,8 +156,8 @@ export function HygieneReportCard({ report, onClose, excluded = new Set(), setEx
           </div>
         </section>
       )}
-      {results?.map((result) => (
-        <ActionResult key={result.kind} result={result} id={id} />
+      {results?.filter((r) => r.kind !== 'integrity').map((result) => (
+        <ActionResult key={result.kind} result={result} id={id} checked={result.kind === 'gc' && checked} />
       ))}
     </article>
   );
@@ -172,7 +187,7 @@ function WorktreeLink({ id, path, onClose }: { id: string; path: string; onClose
   );
 }
 
-function GitError({ output }: { output: string }) {
+function GitError({ output, checked }: { output: string; checked?: boolean }) {
   const { t } = useTranslation(['dashboard', 'common']);
   const { missingCommit, message } = summarizeGitError(output);
   const copy = async () => {
@@ -185,7 +200,9 @@ function GitError({ output }: { output: string }) {
   };
   return (
     <div className="text-xs break-words select-text text-rose-700 dark:text-rose-300">
-      <p>{missingCommit ? t('dashboard:hygiene.missingCommit', { sha: missingCommit }) : message}</p>
+      <p>{missingCommit
+        ? t(checked ? 'dashboard:hygiene.previousMissingCommit' : 'dashboard:hygiene.missingCommit', { sha: missingCommit })
+        : message}</p>
       <details className="mt-1">
         <summary className="cursor-pointer text-gray-600 dark:text-gray-300">{t('dashboard:hygiene.details')}</summary>
         <div className="mt-1 rounded-lg bg-gray-950 p-2.5 text-gray-200">
@@ -199,7 +216,7 @@ function GitError({ output }: { output: string }) {
   );
 }
 
-function ActionResult({ result, id }: { result: HygieneResult; id: string }) {
+function ActionResult({ result, id, checked }: { result: HygieneResult; id: string; checked?: boolean }) {
   const { t } = useTranslation(['dashboard', 'common']);
   const { kind, beforeBytes, afterBytes, error, failures, deleted } = result;
   const problem = failed(result);
@@ -221,7 +238,7 @@ function ActionResult({ result, id }: { result: HygieneResult; id: string }) {
         <button type="button" aria-label={t('common:actions.dismiss')} className="ml-auto p-0.5"
           onClick={() => dismiss(id, kind)}><X size={14} /></button>
       </div>
-      {error && <GitError output={error} />}
+      {error && <GitError output={error} checked={checked} />}
       {deleted.length > 0 && <p className="break-all select-text">{deleted.join(', ')}</p>}
       {failures.map(({ name, reason }) => (
         <div key={name} className="break-words select-text">
