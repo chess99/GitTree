@@ -71,19 +71,27 @@ pub struct ResetResult {
 
 /// Find the first untracked file (including ignored files) in the way of a
 /// checkout. Start from target paths so unrelated ignored trees stay untouched.
-fn untracked_conflict(repo: &Repository, target: Oid) -> anyhow::Result<Option<String>> {
+fn untracked_conflict(
+    repo: &Repository,
+    target: Oid,
+    hard: bool,
+) -> anyhow::Result<Option<String>> {
     let root = repo
         .workdir()
         .ok_or_else(|| anyhow::anyhow!("Missing worktree"))?;
     let tree = repo.find_commit(target)?.tree()?;
     let index = repo.index()?;
-    // The target is the old side. A deletion here means a path the reset adds.
-    let diff = repo.diff_tree_to_index(Some(&tree), Some(&index), None)?;
+    // The target is the old side. Keep checks paths absent from the index.
+    // Hard also restores unchanged index entries: the worktree may contain
+    // a directory in place of a tracked file, or a file in place of a parent.
+    let mut options = git2::DiffOptions::new();
+    options.include_unmodified(hard);
+    let diff = repo.diff_tree_to_index(Some(&tree), Some(&index), Some(&mut options))?;
     for delta in diff.deltas() {
-        if delta.status() != git2::Delta::Deleted {
+        let file = delta.old_file();
+        if !file.exists() || (!hard && delta.status() != git2::Delta::Deleted) {
             continue;
         }
-        let file = delta.old_file();
         let path = file
             .path()
             .ok_or_else(|| anyhow::anyhow!("Invalid target path"))?;
@@ -126,10 +134,10 @@ fn untracked_conflict(repo: &Repository, target: Oid) -> anyhow::Result<Option<S
 }
 
 /// Resolve once so the exact tree checked here is the one Git writes.
-pub(super) fn checked_target(path: &Path, revision: &str) -> anyhow::Result<Oid> {
+pub(super) fn checked_target(path: &Path, revision: &str, hard: bool) -> anyhow::Result<Oid> {
     let repo = Repository::open(path)?;
     let target = repo.revparse_single(revision)?.peel_to_commit()?.id();
-    if let Some(conflict) = untracked_conflict(&repo, target)? {
+    if let Some(conflict) = untracked_conflict(&repo, target, hard)? {
         anyhow::bail!("RESET_UNTRACKED:{conflict}");
     }
     Ok(target)
@@ -169,7 +177,8 @@ pub fn preview(path: &Path, remote_branch: &str) -> Result<ResetPreview, String>
         },
         ahead,
         behind,
-        untracked_conflict: untracked_conflict(&repo, target).map_err(|e| e.to_string())?,
+        // Remote Hard is already disabled for tracked worktree changes.
+        untracked_conflict: untracked_conflict(&repo, target, false).map_err(|e| e.to_string())?,
         in_progress: repo.state() != RepositoryState::Clean,
         rewrite: detect_rewrite(&repo, reference, local, target),
     })
@@ -264,7 +273,11 @@ mod tests {
     }
 
     fn target_with_file(repo: &Repository, path: &str) -> Oid {
-        let blob = repo.blob(b"remote").unwrap();
+        target_with_contents(repo, path, b"remote")
+    }
+
+    fn target_with_contents(repo: &Repository, path: &str, contents: &[u8]) -> Oid {
+        let blob = repo.blob(contents).unwrap();
         let mut root = repo.treebuilder(None).unwrap();
         if let Some((folder, name)) = path.split_once('/') {
             let mut sub = repo.treebuilder(None).unwrap();
@@ -318,6 +331,53 @@ mod tests {
     }
 
     #[test]
+    fn hard_reset_checks_worktree_obstructions_even_when_the_index_tracks_the_target() {
+        for (tracked, local, content) in [
+            ("config", "config/secret", b"remote".as_slice()),
+            ("config", "config/nested/secret", b"changed"),
+            ("config/item", "config", b"remote"),
+            ("config/item", "config", b"changed"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let (repo, _) = setup(path);
+            let initial = target_with_file(&repo, tracked);
+            let checkout = GitCli::reset_to_commit(path, &initial.to_string(), "hard");
+            assert!(checkout.success, "{}", checkout.stderr);
+            let target = target_with_contents(&repo, tracked, content);
+            std::fs::write(repo.path().join("info/exclude"), "/config\n").unwrap();
+            let before = preview(path, "origin/main").unwrap();
+            assert_eq!(before.snapshot.dirty, 0);
+
+            // Replace the tracked file with a directory, or its parent with a file.
+            std::fs::remove_file(path.join(tracked)).unwrap();
+            if local == "config" {
+                std::fs::remove_dir(path.join("config")).unwrap();
+            }
+            let private = path.join(local);
+            std::fs::create_dir_all(private.parent().unwrap()).unwrap();
+            std::fs::write(&private, "private").unwrap();
+            assert!(repo.status_should_ignore(Path::new(local)).unwrap());
+            let index_tree = repo.index().unwrap().write_tree().unwrap();
+            assert_eq!(
+                reset_to_remote(path, &before.snapshot, "hard", true).unwrap_err(),
+                "RESET_DIRTY"
+            );
+
+            let result = GitCli::reset_to_commit(path, &target.to_string(), "hard");
+            assert!(
+                !result.success,
+                "Hard reset overwrote {local} for {tracked}"
+            );
+            let conflict = result.stderr.strip_prefix("RESET_UNTRACKED:").unwrap();
+            assert_eq!(Path::new(conflict), Path::new(local));
+            assert_eq!(std::fs::read_to_string(&private).unwrap(), "private");
+            assert_eq!(repo.head().unwrap().target(), Some(initial));
+            assert_eq!(repo.index().unwrap().write_tree().unwrap(), index_tree);
+        }
+    }
+
+    #[test]
     fn replacing_a_tracked_directory_checks_only_untracked_children() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
@@ -327,7 +387,7 @@ mod tests {
         assert!(checkout.success, "{}", checkout.stderr);
         let tip = target_with_file(&repo, "config");
         std::fs::write(repo.path().join("info/exclude"), "config/\n").unwrap();
-        assert!(untracked_conflict(&repo, tip).unwrap().is_none());
+        assert!(untracked_conflict(&repo, tip, true).unwrap().is_none());
 
         let private = path.join("config/local");
         std::fs::write(&private, "private").unwrap();

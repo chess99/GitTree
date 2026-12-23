@@ -1730,7 +1730,7 @@ impl GitCli {
             return invalid_input("Invalid commit id".to_string());
         };
         let target = if matches!(mode, "keep" | "hard") {
-            match super::reset::checked_target(repo_path, commit_id) {
+            match super::reset::checked_target(repo_path, commit_id, mode == "hard") {
                 Ok(oid) => oid.to_string(),
                 Err(err) => return invalid_input(err.to_string()),
             }
