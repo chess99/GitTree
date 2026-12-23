@@ -1,8 +1,8 @@
 //! Workspace health reports and conservative maintenance of one registered repository.
-use super::GitCli;
+use super::{GitCli, GitReader};
 use crate::models::{
-    is_protected_branch, CleanupStatus, GitExecResult, GlobalGitIdentity, HygieneBranch, Project,
-    RepoHygieneReport,
+    is_protected_branch, CleanupStatus, GitExecResult, GlobalGitIdentity, HygieneBranch,
+    HygienePathIssue, Project, RepoHygieneReport,
 };
 use git2::{BranchType, Oid, Repository};
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ pub fn inspect(
     global_name: &str,
     global_email: &str,
     protected: &[String],
-) -> RepoHygieneReport {
+) -> Option<RepoHygieneReport> {
     const LARGE_GIT_DIR_BYTES: u64 = 100 * 1024 * 1024;
 
     let mut report = RepoHygieneReport {
@@ -81,14 +81,24 @@ pub fn inspect(
         trusted: project.trusted,
         base_branch: String::new(),
         branches: Vec::new(),
+        path_issue: None,
         error: None,
     };
 
-    let repo = match Repository::open(Path::new(&project.local_path)) {
-        Ok(r) => r,
+    let path = Path::new(&project.local_path);
+    let repo = match GitReader::open_project(path) {
+        Ok(Some(repo)) => repo,
+        Ok(None) => return None,
         Err(e) => {
+            report.path_issue = match path.metadata() {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    Some(HygienePathIssue::Missing)
+                }
+                Ok(metadata) if metadata.is_dir() && path.read_dir().is_ok() => None,
+                _ => Some(HygienePathIssue::Inaccessible),
+            };
             report.error = Some(e.to_string());
-            return report;
+            return Some(report);
         }
     };
 
@@ -138,7 +148,7 @@ pub fn inspect(
         }
         Err(err) => report.error = Some(err),
     }
-    report
+    Some(report)
 }
 
 fn base_branch(repo: &Repository) -> (String, Option<Oid>) {
@@ -228,7 +238,7 @@ pub enum Action {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
-    report: RepoHygieneReport,
+    report: Option<RepoHygieneReport>,
     error: Option<String>,
     deleted: Vec<String>,
     failures: Vec<BranchFailure>,
@@ -344,6 +354,62 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn hygiene_skips_only_plain_folders_and_rechecks_them_on_rescan() {
+        let root = tempdir().unwrap();
+        let parent = root.path().join("parent");
+        let nested = parent.join("books");
+        let broken = root.path().join("broken");
+        let missing = root.path().join("missing");
+        let unavailable = root.path().join("replaced-by-file");
+        Repository::init(&parent).unwrap();
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::create_dir(&broken).unwrap();
+        std::fs::write(broken.join(".git"), "gitdir: absent\n").unwrap();
+        std::fs::write(&unavailable, "not a directory").unwrap();
+        let mut folder = hygiene_project(&nested);
+        folder.trusted = false;
+        let pool = crate::git::GitPool::new(1);
+        let first = pool
+            .scan_workspace_hygiene(
+                vec![
+                    folder.clone(),
+                    hygiene_project(&broken),
+                    hygiene_project(&missing),
+                    hygiene_project(&unavailable),
+                ],
+                vec![],
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.skipped_folders, 1);
+        assert_eq!(first.reports.len(), 3);
+        assert!(first.reports.iter().all(|r| r.error.is_some()));
+        assert!(first.reports.iter().any(|r| {
+            r.local_path == missing.to_string_lossy()
+                && r.path_issue == Some(HygienePathIssue::Missing)
+        }));
+        assert!(first
+            .reports
+            .iter()
+            .any(|r| r.local_path == broken.to_string_lossy() && r.path_issue.is_none()));
+        assert!(first.reports.iter().any(|r| {
+            r.local_path == unavailable.to_string_lossy()
+                && r.path_issue == Some(HygienePathIssue::Inaccessible)
+        }));
+
+        folder.project_status = crate::models::ProjectStatus::NotConfigured;
+        Repository::init(&nested).unwrap();
+        let second = pool
+            .scan_workspace_hygiene(vec![folder], vec![])
+            .await
+            .unwrap();
+        assert_eq!(second.skipped_folders, 0);
+        assert_eq!(second.reports.len(), 1);
+        assert!(!second.reports[0].trusted);
+        assert!(second.reports[0].error.is_none());
+    }
+
     #[test]
     fn hygiene_excludes_checked_out_and_protected_branches_and_rechecks_upstreams() {
         let temp = tempdir().unwrap();
@@ -396,7 +462,7 @@ mod tests {
             String::from_utf8_lossy(&added.stderr)
         );
         for path in [&main, &linked] {
-            let report = inspect(&hygiene_project(path), "", "", &["release/*".into()]);
+            let report = inspect(&hygiene_project(path), "", "", &["release/*".into()]).unwrap();
             assert_eq!(report.error, None);
             let rows = report.branches;
             assert_eq!(
@@ -460,7 +526,7 @@ mod tests {
             Action::Branches { base, branches },
         );
         assert_eq!(result.failures[0].reason, "BRANCH_CLEANUP_CHANGED");
-        assert_eq!(result.report.branches[0].tip, next.to_string());
+        assert_eq!(result.report.unwrap().branches[0].tip, next.to_string());
         assert_eq!(repo.refname_to_id("refs/heads/topic").unwrap(), next);
     }
 
@@ -535,7 +601,7 @@ mod tests {
             .expect("create feature branch");
 
         let project = hygiene_project(temp.path());
-        let report = inspect(&project, "Global User", "global@home.test", &[]);
+        let report = inspect(&project, "Global User", "global@home.test", &[]).unwrap();
 
         assert!(report.error.is_none());
         assert_eq!(report.local_user_name.as_deref(), Some("Local Override"));

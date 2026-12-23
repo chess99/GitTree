@@ -37,7 +37,7 @@ export function needsAttention(report: RepoHygieneReport) {
 
 export function summarize(reports: RepoHygieneReport[]) {
   return {
-    scannedRepos: reports.length,
+    scannedRepos: reports.filter((r) => !r.pathIssue).length,
     totalGitDirBytes: reports.reduce((sum, report) => sum + report.gitDirSizeBytes, 0),
     identityMismatchCount: reports.filter((r) => r.identityMismatch).length,
     largeRepoCount: reports.filter((r) => r.largeGitDir).length,
@@ -133,7 +133,7 @@ export const useHygieneStore = create<HygieneState>((set, get) => ({
     const { report: updated, ...outcome } = result;
     const entry: HygieneResult = {
       kind: action.kind, ...outcome, integrity, beforeBytes: report.gitDirSizeBytes,
-      afterBytes: updated.error ? null : updated.gitDirSizeBytes,
+      afterBytes: updated && !updated.error ? updated.gitDirSizeBytes : null,
     };
     // Apply to the latest scan, not the one captured before another repo finished.
     set((state) => {
@@ -142,6 +142,19 @@ export const useHygieneStore = create<HygieneState>((set, get) => ({
       delete remaining[id];
       delete checks[id];
       const current = state.scan!;
+      // The checkout may have become a plain folder while maintenance ran.
+      if (!updated) {
+        const results = { ...state.results };
+        delete results[id];
+        return {
+          pending: remaining, checks, results,
+          scan: {
+            ...current,
+            reports: current.reports.filter((r) => r !== report),
+            skippedFolders: current.skippedFolders + 1,
+          },
+        };
+      }
       return {
         pending: remaining,
         checks,

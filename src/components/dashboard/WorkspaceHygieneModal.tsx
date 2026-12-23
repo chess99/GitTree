@@ -96,6 +96,9 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
             <KpiMini
               label={t('dashboard:hygiene.kpi.scanned')}
               value={String(summary.scannedRepos)}
+              hint={scan?.skippedFolders
+                ? t('dashboard:hygiene.skippedFolders', { count: scan.skippedFolders })
+                : undefined}
             />
             <KpiMini
               label={t('dashboard:hygiene.kpi.totalSize')}
@@ -182,11 +185,13 @@ export function WorkspaceHygieneModal({ isOpen, onClose }: WorkspaceHygieneModal
 function KpiMini({
   label,
   value,
+  hint,
   highlight = 'none',
   deltaLabel,
 }: {
   label: string;
   value: string;
+  hint?: string;
   highlight?: 'none' | 'amber' | 'teal';
   deltaLabel?: string;
 }) {
@@ -198,7 +203,7 @@ function KpiMini({
       : 'text-gray-900 dark:text-white';
 
   return (
-    <div className="px-3 py-2 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800">
+    <div title={hint} className="px-3 py-2 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800">
       <div className="text-[10px] text-gray-500 dark:text-gray-400 truncate">{label}</div>
       <div className="flex items-baseline gap-1.5 mt-0.5">
         <span className={`text-sm font-bold font-mono tabular-nums ${valueClass}`}>{value}</span>

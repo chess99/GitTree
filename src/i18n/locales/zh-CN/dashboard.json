@@ -424,6 +424,11 @@
     "scanning": "正在扫描工作区仓库…",
     "filterIssues": "体检发现 ({{count}})",
     "filterAll": "全部仓库 ({{count}})",
+    "skippedFolders": "已跳过 {{count}} 个普通目录。",
+    "pathIssue": {
+      "missing": "原目录已不存在。",
+      "inaccessible": "无法访问原目录。"
+    },
     "kpi": {
       "scanned": "已扫描仓库",
       "totalSize": ".git 总占用",

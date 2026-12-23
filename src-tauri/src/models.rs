@@ -544,6 +544,13 @@ pub enum CleanupStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum HygienePathIssue {
+    Missing,
+    Inaccessible,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoHygieneReport {
     pub project_id: String,
     pub project_name: String,
@@ -556,6 +563,8 @@ pub struct RepoHygieneReport {
     pub large_git_dir: bool,
     pub base_branch: String,
     pub branches: Vec<HygieneBranch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_issue: Option<HygienePathIssue>,
     pub error: Option<String>,
 }
 
@@ -564,6 +573,7 @@ pub struct RepoHygieneReport {
 pub struct WorkspaceHygieneSummary {
     pub global_name: String,
     pub global_email: String,
+    pub skipped_folders: usize,
     pub reports: Vec<RepoHygieneReport>,
 }
 

@@ -23,7 +23,7 @@ const outcome = (report: RepoHygieneReport, extra?: Partial<HygieneOutcome>): Hy
   ({ report, error: null, deleted: [], failures: [], ...extra });
 const modal = () => render(<WorkspaceHygieneModal isOpen onClose={vi.fn()} />);
 function show(...reports: RepoHygieneReport[]) {
-  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue({ globalName: '', globalEmail: '', reports });
+  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue({ globalName: '', globalEmail: '', skippedFolders: 0, reports });
   modal();
 }
 
@@ -37,6 +37,47 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+it('counts only scanned repositories and keeps unavailable paths in findings', async () => {
+  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue({
+    globalName: '', globalEmail: '', skippedFolders: 1,
+    reports: [
+      { ...app, largeGitDir: false, trusted: false },
+      { ...other, largeGitDir: false, gitDirSizeBytes: 0, pathIssue: 'missing', error: 'NotFound' },
+    ],
+  });
+  modal();
+  const scanned = await screen.findByTitle('Skipped 1 folder without a Git repository.');
+  expect(within(scanned).getByText('1')).toBeVisible();
+  expect(screen.getByText('Findings (1)')).toBeVisible();
+  expect(screen.getByText('The saved folder no longer exists.')).toBeVisible();
+  expect(screen.queryByText('Run git gc')).toBeNull();
+  fireEvent.click(screen.getByText('All Repositories (2)'));
+  expect(screen.getAllByRole('article')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Run git gc' })).toBeDisabled();
+});
+
+it('drops a project that became a plain folder during an in-place refresh', async () => {
+  vi.spyOn(tauriApi, 'runHygieneAction').mockResolvedValue({ ...outcome(app), report: null });
+  show(app);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run git gc' }));
+  expect(await screen.findByText('All Repositories (0)')).toBeVisible();
+  expect(screen.getByText('Findings (0)')).toBeVisible();
+  expect(screen.getByTitle('Skipped 1 folder without a Git repository.')).toBeVisible();
+  expect(screen.queryByRole('article')).toBeNull();
+});
+
+it('explains skipped folders without adding a finding in Chinese', async () => {
+  await i18n.changeLanguage('zh-CN');
+  vi.spyOn(tauriApi, 'scanWorkspaceHygiene').mockResolvedValue({
+    globalName: '', globalEmail: '', skippedFolders: 2, reports: [],
+  });
+  modal();
+  const scanned = await screen.findByTitle('已跳过 2 个普通目录。');
+  expect(within(scanned).getByText('0')).toBeVisible();
+  expect(screen.getByText('体检发现 (0)')).toBeVisible();
+  expect(screen.queryByRole('article')).toBeNull();
 });
 
 it('explains worktree and merge blockers without offering to force-delete a branch', async () => {

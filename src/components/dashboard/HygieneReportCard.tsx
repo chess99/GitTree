@@ -28,6 +28,15 @@ export function HygieneReportCard({ report, onClose, excluded = new Set(), setEx
   const pending = useHygieneStore((s) => s.pending[id]);
   const scanning = useHygieneStore((s) => s.loading || !!s.scanError);
   const run = useHygieneStore((s) => s.run);
+  if (report.pathIssue) {
+    return (
+      <article aria-label={report.projectName} className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-3.5 space-y-1">
+        <h3 className="text-sm font-semibold break-all text-gray-950 dark:text-white">{report.projectName}</h3>
+        <p className="font-mono text-[11px] break-all text-gray-500 dark:text-gray-400 select-text">{report.localPath}</p>
+        <p className="text-xs text-amber-700 dark:text-amber-300">{t(`dashboard:hygiene.pathIssue.${report.pathIssue}`)}</p>
+      </article>
+    );
+  }
   const eligible = branches.filter((b) => b.state === 'merged');
   const selected = eligible.filter((b) => !excluded.has(branchKey(b)));
   const disabled = !!(pending || scanning || report.error || !report.trusted);

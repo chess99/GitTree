@@ -424,6 +424,12 @@
     "scanning": "Scanning repositories...",
     "filterIssues": "Findings ({{count}})",
     "filterAll": "All Repositories ({{count}})",
+    "skippedFolders_one": "Skipped {{count}} folder without a Git repository.",
+    "skippedFolders_other": "Skipped {{count}} folders without Git repositories.",
+    "pathIssue": {
+      "missing": "The saved folder no longer exists.",
+      "inaccessible": "The saved folder could not be accessed."
+    },
     "kpi": {
       "scanned": "Scanned Repos",
       "totalSize": "Total .git Size",

@@ -162,6 +162,7 @@ impl GitPool {
             .await
             .map_err(|e| e.to_string())?;
 
+        let project_count = projects.len();
         let hygiene_sem = Arc::new(Semaphore::new(4));
         let mut join_set = tokio::task::JoinSet::new();
 
@@ -181,7 +182,9 @@ impl GitPool {
 
         let mut reports: Vec<RepoHygieneReport> = Vec::new();
         while let Some(res) = join_set.join_next().await {
-            reports.push(res.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?);
+            if let Some(report) = res.map_err(|e| e.to_string())?.map_err(|e| e.to_string())? {
+                reports.push(report);
+            }
         }
         reports.sort_by_cached_key(|r| {
             (
@@ -195,6 +198,7 @@ impl GitPool {
         Ok(WorkspaceHygieneSummary {
             global_name: identity.name,
             global_email: identity.email,
+            skipped_folders: project_count - reports.len(),
             reports,
         })
     }

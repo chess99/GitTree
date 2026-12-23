@@ -341,12 +341,14 @@ export interface RepoHygieneReport {
   largeGitDir: boolean;
   baseBranch: string;
   branches: HygieneBranch[];
+  pathIssue?: 'missing' | 'inaccessible';
   error: string | null;
 }
 
 export interface WorkspaceHygieneSummary {
   globalName: string;
   globalEmail: string;
+  skippedFolders: number;
   reports: RepoHygieneReport[];
 }
 
@@ -356,7 +358,7 @@ export type HygieneAction =
   | { kind: 'branches'; base: string; branches: HygieneBranch[] };
 
 export interface HygieneOutcome {
-  report: RepoHygieneReport;
+  report: RepoHygieneReport | null;
   error: string | null;
   deleted: string[];
   failures: { name: string; reason: string }[];

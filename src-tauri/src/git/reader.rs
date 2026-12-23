@@ -337,26 +337,33 @@ fn detect_tech_stack(repo_path: &Path) -> Vec<String> {
 }
 
 impl GitReader {
-    pub fn get_repo_status(repo_path: &Path) -> Result<GitStatus, String> {
-        let mut repo = match Repository::open(repo_path) {
-            Ok(repo) => repo,
+    /// Check the saved path itself, without discovering a parent checkout.
+    pub(super) fn open_project(repo_path: &Path) -> Result<Option<Repository>, git2::Error> {
+        match Repository::open(repo_path) {
+            Ok(repo) => Ok(Some(repo)),
             // A missing checkout and a broken .git pointer need attention. Only
             // classify an existing folder with no Git metadata as a non-repo.
             Err(err)
                 if err.code() == git2::ErrorCode::NotFound
-                    && repo_path.is_dir()
+                    && repo_path.read_dir().is_ok()
                     && repo_path
                         .join(".git")
                         .symlink_metadata()
                         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
             {
-                return Ok(GitStatus {
-                    is_repo: false,
-                    last_checked: chrono::Utc::now().to_rfc3339(),
-                    ..GitStatus::default()
-                });
+                Ok(None)
             }
-            Err(err) => return Err(err.to_string()),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn get_repo_status(repo_path: &Path) -> Result<GitStatus, String> {
+        let Some(mut repo) = Self::open_project(repo_path).map_err(|e| e.to_string())? else {
+            return Ok(GitStatus {
+                is_repo: false,
+                last_checked: chrono::Utc::now().to_rfc3339(),
+                ..GitStatus::default()
+            });
         };
 
         let head = repo.head().ok();
