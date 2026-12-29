@@ -839,6 +839,40 @@ pub async fn get_commit_file_diff(
 }
 
 #[tauri::command]
+pub async fn get_index_flags(
+    state: State<'_, AppState>,
+    repo_path: String,
+) -> Result<crate::git::index_flags::IndexFlags, String> {
+    ensure_registered_repo(&state, &repo_path)?;
+    tokio::task::spawn_blocking(move || crate::git::index_flags::list(Path::new(&repo_path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_index_flag(
+    state: State<'_, AppState>,
+    repo_path: String,
+    file_path: String,
+    flag: crate::git::index_flags::IndexFlag,
+    enabled: bool,
+    expected_oid: Option<String>,
+) -> Result<(), String> {
+    ensure_registered_repo(&state, &repo_path)?;
+    tokio::task::spawn_blocking(move || {
+        crate::git::index_flags::change(
+            Path::new(&repo_path),
+            &file_path,
+            flag,
+            enabled,
+            expected_oid.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn get_status_files(
     state: State<'_, AppState>,
     repo_path: String,

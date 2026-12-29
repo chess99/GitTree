@@ -194,6 +194,14 @@
       "renameSubmit": "确认重命名"
     }
   },
+  "indexFlags": {
+    "clear": "取消 {{flag}}",
+    "confirmClear": "确认取消此文件的 {{flag}} 标记？所有标记取消后，Git 将重新检测本地修改。磁盘上的文件保持原样。\n\n{{path}}",
+    "changed": "索引或仓库状态已变化，请刷新后重新检查该文件。",
+    "unavailable": "传输期间或启用稀疏检出时无法修改索引标记。",
+    "failed": "无法更新索引标记。{{error}}",
+    "sparse": "此仓库已启用稀疏检出。请用 git sparse-checkout 管理工作区包含的路径。"
+  },
   "fileStatus": {
     "submodule": "子模块",
     "stagedChanges": "已暂存变更",

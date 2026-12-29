@@ -3,6 +3,7 @@ pub mod cli;
 pub mod graph;
 pub mod hygiene;
 mod image_diff;
+pub mod index_flags;
 pub mod insights;
 pub mod integrity;
 pub mod pool;

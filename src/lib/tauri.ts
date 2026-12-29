@@ -13,6 +13,8 @@ import type {
   CommitFileChange,
   GraphNode,
   FileChange,
+  IndexFlag,
+  IndexFlags,
   DiffFile,
   DiffHunk,
   ConflictFile,
@@ -178,6 +180,9 @@ export const tauriApi = {
     }),
   getCommitGraph: (repoPath: string, limit?: number, skip?: number) =>
     invoke<GraphNode[]>('get_commit_graph', { repoPath, limit: limit ?? 300, skip: skip ?? 0 }),
+  getIndexFlags: (repoPath: string) => invoke<IndexFlags>('get_index_flags', { repoPath }),
+  setIndexFlag: (repoPath: string, filePath: string, flag: IndexFlag, enabled: boolean, expectedOid?: string) =>
+    invoke<void>('set_index_flag', { repoPath, filePath, flag, enabled, expectedOid }),
   getStatusFiles: (repoPath: string) => invoke<FileChange[]>('get_status_files', { repoPath }),
   getFileDiff: (repoPath: string, filePath: string, staged: boolean, allowLarge?: boolean) =>
     invoke<DiffFile>('get_file_diff', {

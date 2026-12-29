@@ -156,6 +156,20 @@ export type FileStatusKind =
   | 'untracked'
   | 'conflicted';
 
+export type IndexFlag = 'skipWorktree' | 'assumeUnchanged';
+
+export interface FlaggedFile {
+  path: string;
+  oid: string;
+  skipWorktree: boolean;
+  assumeUnchanged: boolean;
+}
+
+export interface IndexFlags {
+  sparseCheckout: boolean;
+  files: FlaggedFile[];
+}
+
 export interface FileChange {
   path: string;
   oldPath: string | null;

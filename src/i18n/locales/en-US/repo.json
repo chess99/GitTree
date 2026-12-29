@@ -194,6 +194,14 @@
       "renameSubmit": "Rename"
     }
   },
+  "indexFlags": {
+    "clear": "Clear {{flag}}",
+    "confirmClear": "Clear {{flag}} on this file? Git will check it for local changes again once all flags are cleared. The file will stay on disk.\n\n{{path}}",
+    "changed": "The index or repository state changed. Refresh and review the file again.",
+    "unavailable": "Index flags cannot be changed during a transfer or in sparse checkout mode.",
+    "failed": "Could not update the index flag. {{error}}",
+    "sparse": "Sparse checkout manages which files appear here. Manage those paths with Git sparse-checkout."
+  },
   "fileStatus": {
     "submodule": "Submodule",
     "stagedChanges": "Staged Changes",
