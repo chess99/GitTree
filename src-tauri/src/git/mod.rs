@@ -7,6 +7,7 @@ pub mod index_flags;
 pub mod insights;
 pub mod integrity;
 pub mod pool;
+pub mod pull;
 pub mod push_check;
 pub mod reader;
 pub mod reset;

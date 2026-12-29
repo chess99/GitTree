@@ -19,6 +19,8 @@ import type {
   DiffHunk,
   ConflictFile,
   GitExecResult,
+  PullResult,
+  StashBeforePull,
   SubmoduleInfo,
   GlobalGitIdentity,
   DiagnosticsInfo,
@@ -210,7 +212,8 @@ export const tauriApi = {
     branch?: string,
     rebase?: boolean,
     ffOnly?: boolean,
-    expectedBranch?: string
+    expectedBranch?: string,
+    stashBeforePull?: StashBeforePull
   ) =>
     runTransfer('pull', {
       repoPath,
@@ -219,7 +222,8 @@ export const tauriApi = {
       rebase: rebase ?? false,
       ffOnly: ffOnly ?? false,
       expectedBranch,
-    }),
+      stashBeforePull,
+    }) as Promise<PullResult>,
   gitPush: (
     repoPath: string,
     remote?: string,

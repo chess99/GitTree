@@ -258,6 +258,28 @@ export interface WorkspaceImportResult {
   totalProjects: number;
 }
 
+export interface StashBeforePull {
+  head: string;
+  includeUntracked: boolean;
+}
+
+export interface PullBlockage {
+  files: {
+    path: string;
+    untracked: boolean;
+    flags: FlaggedFile | null;
+    replacesSymlink: boolean;
+    incomingDeletion: boolean;
+  }[];
+  sparseCheckout: boolean;
+  stash: StashBeforePull | null;
+}
+
+export interface PullResult extends GitExecResult {
+  blockage?: PullBlockage | null;
+  savedStash?: string | null;
+}
+
 export interface GitExecResult {
   transferNotice?: string;
   success: boolean;

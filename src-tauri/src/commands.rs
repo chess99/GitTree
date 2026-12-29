@@ -958,7 +958,8 @@ pub async fn git_pull(
     rebase: bool,
     ff_only: Option<bool>,
     expected_branch: Option<String>,
-) -> Result<GitExecResult, String> {
+    stash_before_pull: Option<crate::git::pull::StashRequest>,
+) -> Result<crate::git::pull::PullResult, String> {
     let path = PathBuf::from(&repo_path);
     let ff = ff_only.unwrap_or(false);
     let transfer = Transfer::reserve(Path::new(&repo_path), progress)?;
@@ -966,7 +967,9 @@ pub async fn git_pull(
         return Err("The current branch changed. Reopen Pull to review its destination.".into());
     }
     run_trusted_git(&state, &repo_path, move || {
-        GitCli::pull_with_timeout(&path, &remote, branch.as_deref(), rebase, ff, transfer)
+        crate::git::pull::run(&path, expected_branch.as_deref(), stash_before_pull, || {
+            GitCli::pull_with_timeout(&path, &remote, branch.as_deref(), rebase, ff, transfer)
+        })
     })
     .await
 }
