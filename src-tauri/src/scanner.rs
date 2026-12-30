@@ -338,7 +338,7 @@ mod tests {
         let denied = root.path().join("blocked");
         std::fs::create_dir(&denied).unwrap();
         let original = denied.metadata().unwrap().permissions();
-        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o0)).unwrap();
         let can_read = denied.read_dir().is_ok();
         let report = RepositoryScanner::new(3).scan_with_issues(root.path());
         std::fs::set_permissions(&denied, original).unwrap();
